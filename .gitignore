@@ -35,3 +35,6 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+# Configurações pessoais do Claude Code (permissões locais)
+.claude/settings.local.json
