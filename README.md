@@ -82,12 +82,14 @@ não liberar esse backend.
 
 | Método | Rota | Acesso |
 |---|---|---|
-| GET | `/api/health` | público |
-| POST | `/api/auth/register` · `/api/auth/login` | público |
-| GET | `/api/auth/my-numbers` | logado |
-| GET | `/api/raffles` · `/api/raffles/:id` | público |
+| GET | `/api/health` | público (só informa se o banco está no ar) |
+| POST | `/api/auth/register` · `/api/auth/login` | público (CAPTCHA no cadastro + limite de tentativas) |
+| POST | `/api/auth/logout` | logado (encerra a sessão em todos os aparelhos) |
+| GET | `/api/auth/my-numbers` | logado (só os números do próprio cliente) |
+| GET | `/api/raffles` · `/api/raffles/:id` | público (sem receita nem dados de clientes) |
 | POST | `/api/payment/create-order` | logado |
 | POST | `/api/payment/webhook` | gateway (assinatura HMAC) |
+| GET · POST | `/api/admin/2fa` · `/2fa/setup` · `/2fa/enable` · `/2fa/disable` | admin (exigem a senha) |
 | GET | `/api/raffles/admin/all` | admin |
 | PATCH | `/api/raffles/:id/toggle` | admin |
 | DELETE | `/api/raffles/:id` | admin |
@@ -98,7 +100,11 @@ não liberar esse backend.
 | POST · DELETE | `/api/admin/settings/logo` | admin |
 | POST | `/api/admin/swap-quota` | admin |
 | GET | `/api/customers?q=&page=&limit=` | admin |
-| GET | `/api/raffles/results` · `/api/settings` | público |
+| GET | `/api/raffles/results` · `/api/settings` | público (ganhador com nome abreviado · só a logo) |
+
+Toda rota **admin** exige login de administrador **e**, em produção, a verificação em duas etapas
+ativa (sem ela, o admin só acessa a configuração do 2FA). O painel em `/admin` é uma página
+pública, mas sem login ele não mostra nenhum dado.
 
 ## Segurança e pagamento
 
@@ -110,8 +116,9 @@ não liberar esse backend.
   `paid` com `shortfall > 0` e o log avisa para **reembolsar** o cliente.
 - **Limite de tentativas** (por IP): login 8/15 min por conta e 40/15 min por IP, cadastro 10/hora,
   pedidos 15/10 min, API 300/min. Além disso, **15 senhas erradas numa conta (de qualquer IP)
-  bloqueiam a conta por 30 min** — contra ataques distribuídos (botnet). Contadores em memória
-  (uma instância só). `TRUST_PROXY` (padrão 1 = Render) define quantos proxies são confiáveis.
+  bloqueiam a conta por 30 min** — contra ataques distribuídos (botnet). Os contadores ficam no
+  MongoDB (coleção `ratelimits`, com e-mail/IP em hash): não zeram quando o servidor reinicia.
+  `TRUST_PROXY` (padrão 1 = Render) define quantos proxies são confiáveis.
 - **Um pedido pendente por cliente em cada rifa**, garantido por índice único no banco.
 - **Contra robôs que reservam e não pagam**: no máximo `MAX_ORDER_PERCENT`% da rifa por pedido
   (padrão 20%, mínimo 10 cotas, teto `MAX_QUOTAS_PER_ORDER` = 5.000); por conta, na última hora,
@@ -144,8 +151,7 @@ não liberar esse backend.
    (`transactionId`/`transaction_id`, `status`, `amount`) na documentação oficial. Se possível,
    configurar no PIX o mesmo prazo de `RESERVATION_MINUTES`.
 2. **Imagens**: o disco do Render é apagado a cada deploy; mover os uploads para um storage externo
-   (Cloudinary, S3, etc.).
-3. **Verificação em duas etapas (2FA)** para o login de administrador.
+   (Cloudinary, S3, etc.) ou para o próprio MongoDB (GridFS).
 
 > Contadores de vendas: as cotas vendidas/reservadas de cada rifa são contadas direto na
 > coleção `quotas`, e o webhook de pagamento atualiza as estatísticas do cliente
