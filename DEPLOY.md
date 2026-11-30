@@ -88,5 +88,6 @@ Impede robôs de criarem contas em massa para reservar cotas sem pagar.
 
 - Ative a verificação em duas etapas (2FA) no GitHub, Render, Netlify/Vercel e Atlas.
 - Rode `npm audit` nas pastas raiz e `backend/` uma vez por mês.
-- Imagens enviadas pelo painel ficam no disco do Render, que **é apagado a cada deploy**:
-  envie a logo e as imagens de novo após cada atualização (ou migre para Cloudinary/S3).
+- Imagens enviadas pelo painel ficam **no MongoDB** (não se perdem em deploys). O plano gratuito
+  do Atlas (M0) tem 512 MB no total: prefira fotos otimizadas (até ~500 KB cada).
+  Acompanhe o espaço em Atlas → Database → Collections (`images.chunks`).

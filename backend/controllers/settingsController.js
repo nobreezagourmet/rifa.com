@@ -13,10 +13,10 @@ const format = (doc, req) => ({
     updatedAt: doc.updatedAt || null,
 });
 
-const fieldFor = (req, res) => {
+const fieldFor = async (req, res) => {
     const field = KINDS[req.params.kind];
     if (!field) {
-        if (req.file) deleteImage(req.file.filename);
+        if (req.file) await deleteImage(req.file.filename);
         res.status(400);
         throw new Error('Tipo inválido: use "logo"');
     }
@@ -34,7 +34,7 @@ const getSiteSettings = asyncHandler(async (req, res) => {
 // @route   POST /api/admin/settings/logo
 // @access  Private/Admin
 const uploadSiteImage = asyncHandler(async (req, res) => {
-    const field = fieldFor(req, res);
+    const field = await fieldFor(req, res);
     if (!req.file) {
         res.status(400);
         throw new Error('Envie uma imagem (JPG, PNG, GIF ou WEBP)');
@@ -44,7 +44,7 @@ const uploadSiteImage = asyncHandler(async (req, res) => {
     const previous = doc[field];
     doc[field] = req.file.filename;
     await doc.save();
-    if (previous) deleteImage(previous);
+    if (previous) await deleteImage(previous);
 
     res.json({ success: true, message: 'Logo atualizada', data: format(doc, req) });
 });
@@ -53,12 +53,12 @@ const uploadSiteImage = asyncHandler(async (req, res) => {
 // @route   DELETE /api/admin/settings/logo
 // @access  Private/Admin
 const removeSiteImage = asyncHandler(async (req, res) => {
-    const field = fieldFor(req, res);
+    const field = await fieldFor(req, res);
     const doc = await getDoc();
     const previous = doc[field];
     doc[field] = null;
     await doc.save();
-    if (previous) deleteImage(previous);
+    if (previous) await deleteImage(previous);
 
     res.json({ success: true, message: 'Logo removida', data: format(doc, req) });
 });

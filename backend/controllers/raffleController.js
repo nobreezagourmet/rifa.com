@@ -193,7 +193,7 @@ const deleteRaffle = asyncHandler(async (req, res) => {
     await Raffle.deleteOne({ _id: raffle._id });
 
     if (raffle.imageFileName) {
-        deleteImage(raffle.imageFileName);
+        await deleteImage(raffle.imageFileName);
     }
 
     res.json({

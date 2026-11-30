@@ -11,6 +11,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "create-admin": "node createAdmin.js",
+    "migrate-uploads": "node scripts/migrate-uploads.js",
     "dev:db": "node dev/local-db.js",
     "dev:pay": "node dev/payment-simulator.js"
   },

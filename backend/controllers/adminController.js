@@ -282,30 +282,31 @@ const parsePackages = (raw, totalQuotas) => {
 const createRaffle = asyncHandler(async (req, res) => {
     const { title, description, pricePerQuota, totalQuotas, quickSelectPackages } = req.body;
 
-    const fail = (message) => {
-        if (req.file) deleteImage(req.file.filename);
+    // Dado inválido: a imagem já gravada no banco é apagada ANTES de responder
+    const fail = async (message) => {
+        if (req.file) await deleteImage(req.file.filename);
         res.status(400);
         throw new Error(message);
     };
 
     if (!title || typeof title !== 'string' || !title.trim()) {
-        fail('Título da rifa é obrigatório');
+        await fail('Título da rifa é obrigatório');
     }
     if (title.trim().length > 150) {
-        fail('O título pode ter no máximo 150 caracteres');
+        await fail('O título pode ter no máximo 150 caracteres');
     }
     if (description !== undefined && (typeof description !== 'string' || description.length > 2000)) {
-        fail('A descrição pode ter no máximo 2.000 caracteres');
+        await fail('A descrição pode ter no máximo 2.000 caracteres');
     }
 
     const priceNum = Number(pricePerQuota);
     if (!Number.isFinite(priceNum) || priceNum < 0.01) {
-        fail('Preço por cota deve ser no mínimo R$ 0,01');
+        await fail('Preço por cota deve ser no mínimo R$ 0,01');
     }
 
     const quotasNum = Number(totalQuotas);
     if (!Number.isInteger(quotasNum) || quotasNum < 1 || quotasNum > 100000) {
-        fail('Total de cotas deve ser um número inteiro entre 1 e 100.000');
+        await fail('Total de cotas deve ser um número inteiro entre 1 e 100.000');
     }
 
     const raffleData = {
@@ -345,7 +346,7 @@ const createRaffle = asyncHandler(async (req, res) => {
             createdRaffle = raffle;
         });
     } catch (error) {
-        if (req.file) deleteImage(req.file.filename);
+        if (req.file) await deleteImage(req.file.filename);
         throw error;
     } finally {
         await session.endSession();

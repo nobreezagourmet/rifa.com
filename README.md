@@ -142,6 +142,9 @@ pública, mas sem login ele não mostra nenhum dado.
 - **Headers**: nosniff, X-Frame-Options, HSTS (produção), CSP no painel (sem script inline: o código
   fica em `backend/public/admin.js`) e CSP `sandbox` nas imagens enviadas.
 - **Uploads**: a extensão vem do tipo da imagem e o conteúdo é conferido pelos bytes iniciais.
+  As imagens (fotos das rifas e logo) ficam **no próprio MongoDB** (GridFS, coleções
+  `images.files`/`images.chunks`): sobrevivem a deploys e reinícios. O link continua
+  `/uploads/<nome>`. Imagens antigas da pasta `backend/uploads`: `npm run migrate-uploads`.
 - **Sessões**: token de admin dura 12 h; trocar a senha invalida todos os tokens anteriores.
 - Rifa com cotas pagas não pode ser excluída (só desativada).
 
@@ -150,8 +153,6 @@ pública, mas sem login ele não mostra nenhum dado.
 1. **XFLOW**: confirmar endpoint, payload, nome do header de assinatura e os campos do webhook
    (`transactionId`/`transaction_id`, `status`, `amount`) na documentação oficial. Se possível,
    configurar no PIX o mesmo prazo de `RESERVATION_MINUTES`.
-2. **Imagens**: o disco do Render é apagado a cada deploy; mover os uploads para um storage externo
-   (Cloudinary, S3, etc.) ou para o próprio MongoDB (GridFS).
 
 > Contadores de vendas: as cotas vendidas/reservadas de cada rifa são contadas direto na
 > coleção `quotas`, e o webhook de pagamento atualiza as estatísticas do cliente
