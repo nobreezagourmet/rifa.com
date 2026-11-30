@@ -1,0 +1,244 @@
+const asyncHandler = require('express-async-handler');
+const mongoose = require('mongoose');
+const Raffle = require('../models/Raffle');
+const Quota = require('../models/Quota');
+const User = require('../models/User');
+const Order = require('../models/Order');
+const { deleteImage } = require('../middleware/uploadMiddleware');
+const { toPublicUrl } = require('../utils/publicUrl');
+
+const DEFAULT_PACKAGES = [10, 50, 100, 500];
+
+// Conta, direto nas cotas (fonte da verdade), quantas estão vendidas e
+// reservadas em cada rifa. Retorna Map(raffleId -> { sold, reserved }).
+const getQuotaCounts = async (raffleIds) => {
+    const rows = await Quota.aggregate([
+        { $match: { raffleId: { $in: raffleIds }, status: { $in: ['sold', 'reserved'] } } },
+        { $group: { _id: { raffleId: '$raffleId', status: '$status' }, count: { $sum: 1 } } },
+    ]);
+    const counts = new Map();
+    for (const { _id, count } of rows) {
+        const key = String(_id.raffleId);
+        const entry = counts.get(key) || { sold: 0, reserved: 0 };
+        entry[_id.status] = count;
+        counts.set(key, entry);
+    }
+    return counts;
+};
+
+// Nome público do ganhador: primeiro nome + inicial do sobrenome ("Joao J.")
+const maskName = (name) => {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return 'Ganhador';
+    const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+    return parts.length > 1 ? `${cap(parts[0])} ${parts[parts.length - 1].charAt(0).toUpperCase()}.` : cap(parts[0]);
+};
+
+// Formata uma lista de rifas já com as contagens reais de cotas
+// (e, para o admin, os dados completos do vencedor).
+const formatRaffles = async (raffles, req, options = {}) => {
+    const counts = await getQuotaCounts(raffles.map((r) => r._id));
+
+    let winners = new Map();
+    if (options.includePrivate) {
+        const ids = raffles.map((r) => r.winnerId).filter(Boolean);
+        if (ids.length) {
+            const users = await User.find({ _id: { $in: ids } }).select('name email phone sequentialId');
+            winners = new Map(users.map((u) => [String(u._id), u]));
+        }
+    }
+
+    return raffles.map((raffle) => formatRaffle(raffle, req, {
+        ...options,
+        counts: counts.get(String(raffle._id)),
+        winner: raffle.winnerId ? winners.get(String(raffle.winnerId)) : undefined,
+    }));
+};
+
+// Formato único de rifa usado por todas as respostas da API.
+// `includePrivate` adiciona campos que só o admin deve ver.
+const formatRaffle = (raffle, req, { includePrivate = false, counts, winner } = {}) => {
+    const totalQuotas = raffle.totalQuotas || 0;
+    const { sold = 0, reserved = 0 } = counts || {};
+    const soldQuotas = sold;
+    // Reservadas (aguardando pagamento) não podem ser compradas por outra pessoa
+    const availableQuotas = Math.max(0, totalQuotas - sold - reserved);
+    const packages = raffle.quickSelectPackages && raffle.quickSelectPackages.length
+        ? raffle.quickSelectPackages
+        : DEFAULT_PACKAGES.filter((p) => p <= totalQuotas);
+
+    const data = {
+        id: raffle._id,
+        creationId: raffle.creationId,
+        sequentialId: raffle.sequentialId,
+        formattedId: raffle.getFormattedId(),
+        completeId: raffle.getCompleteId(),
+        title: raffle.title,
+        description: raffle.description || '',
+        pricePerQuota: raffle.pricePerQuota,
+        totalQuotas,
+        availableQuotas,
+        soldQuotas,
+        progressPercentage: totalQuotas > 0 ? Math.round((soldQuotas / totalQuotas) * 100) : 0,
+        imageUrl: toPublicUrl(req, raffle.imageUrl),
+        quickSelectPackages: packages,
+        status: raffle.status,
+        isActive: raffle.isActive,
+        totalParticipants: raffle.totalParticipants || 0,
+        createdAt: raffle.createdAt,
+        winningNumber: raffle.winningNumber || null,
+        drawnAt: raffle.drawnAt || null,
+    };
+
+    if (includePrivate) {
+        data.reservedQuotas = reserved;
+        data.totalRevenue = raffle.totalRevenue || 0;
+        data.winner = winner
+            ? { id: winner._id, name: winner.name, email: winner.email, phone: winner.phone, formattedLeadId: winner.getFormattedLeadId() }
+            : null;
+    }
+
+    return data;
+};
+
+const ensureValidId = (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+        res.status(400);
+        throw new Error('ID de rifa inválido');
+    }
+};
+
+// @desc    Lista as rifas ativas
+// @route   GET /api/raffles
+// @access  Public
+const getRaffles = asyncHandler(async (req, res) => {
+    const raffles = await Raffle.find({ isActive: true, status: 'active' })
+        .sort({ sequentialId: -1 })
+        .limit(50);
+
+    const data = await formatRaffles(raffles, req);
+    res.json({ success: true, count: data.length, data });
+});
+
+// @desc    Detalhe de uma rifa
+// @route   GET /api/raffles/:id
+// @access  Public
+const getRaffleById = asyncHandler(async (req, res) => {
+    ensureValidId(req, res);
+
+    const raffle = await Raffle.findById(req.params.id);
+    if (!raffle || raffle.status === 'draft') {
+        res.status(404);
+        throw new Error('Rifa não encontrada');
+    }
+
+    const [data] = await formatRaffles([raffle], req);
+    res.json({ success: true, data });
+});
+
+// @desc    Ativa/desativa uma rifa
+// @route   PATCH /api/raffles/:id/toggle
+// @access  Private/Admin
+const toggleRaffleStatus = asyncHandler(async (req, res) => {
+    ensureValidId(req, res);
+
+    const raffle = await Raffle.findById(req.params.id);
+    if (!raffle) {
+        res.status(404);
+        throw new Error('Rifa não encontrada');
+    }
+
+    if (raffle.status === 'completed') {
+        res.status(409);
+        throw new Error('Esta rifa já foi sorteada e está encerrada');
+    }
+
+    raffle.isActive = !raffle.isActive;
+    raffle.status = raffle.isActive ? 'active' : 'inactive';
+    await raffle.save();
+
+    const [data] = await formatRaffles([raffle], req, { includePrivate: true });
+    res.json({
+        success: true,
+        message: `Rifa ${raffle.isActive ? 'ativada' : 'desativada'} com sucesso`,
+        data,
+    });
+});
+
+// @desc    Exclui a rifa, suas cotas e a imagem
+// @route   DELETE /api/raffles/:id  (e DELETE /api/admin/raffle/:id)
+// @access  Private/Admin
+const deleteRaffle = asyncHandler(async (req, res) => {
+    ensureValidId(req, res);
+
+    const raffle = await Raffle.findById(req.params.id);
+    if (!raffle) {
+        res.status(404);
+        throw new Error('Rifa não encontrada');
+    }
+
+    // Cotas pagas são o registro de quem pagou: a rifa não pode sumir com elas.
+    const sold = await Quota.countDocuments({ raffleId: raffle._id, status: 'sold' });
+    if (sold > 0) {
+        res.status(409);
+        throw new Error(`Esta rifa tem ${sold} cota(s) paga(s) e não pode ser excluída. Desative-a para tirá-la do site.`);
+    }
+
+    // Pedidos em aberto são cancelados antes (um PIX pago depois disso fica
+    // registrado no pedido para reembolso).
+    await Order.updateMany({ raffleId: raffle._id, status: 'pending' }, { $set: { status: 'cancelled' } });
+    await Quota.deleteMany({ raffleId: raffle._id });
+    await Raffle.deleteOne({ _id: raffle._id });
+
+    if (raffle.imageFileName) {
+        deleteImage(raffle.imageFileName);
+    }
+
+    res.json({
+        success: true,
+        message: 'Rifa e cotas associadas excluídas com sucesso',
+        data: { id: raffle._id, title: raffle.title, formattedId: raffle.getFormattedId() },
+    });
+});
+
+// @desc    Lista todas as rifas (inclusive inativas)
+// @route   GET /api/raffles/admin/all
+// @access  Private/Admin
+const getAllRafflesAdmin = asyncHandler(async (req, res) => {
+    const raffles = await Raffle.find({}).sort({ sequentialId: -1 });
+    const data = await formatRaffles(raffles, req, { includePrivate: true });
+    res.json({ success: true, count: data.length, data });
+});
+
+// @desc    Resultados públicos: rifas sorteadas e seus ganhadores (nome abreviado)
+// @route   GET /api/raffles/results
+// @access  Public
+const getResults = asyncHandler(async (req, res) => {
+    const raffles = await Raffle.find({ status: 'completed', winnerId: { $ne: null } })
+        .sort({ drawnAt: -1 })
+        .limit(50);
+    const users = await User.find({ _id: { $in: raffles.map((r) => r.winnerId) } }).select('name');
+    const names = new Map(users.map((u) => [String(u._id), u.name]));
+
+    const data = raffles.map((r) => ({
+        id: r._id,
+        title: r.title,
+        formattedId: r.getFormattedId(),
+        imageUrl: toPublicUrl(req, r.imageUrl),
+        winningNumber: r.winningNumber,
+        winnerName: maskName(names.get(String(r.winnerId))),
+        drawnAt: r.drawnAt,
+    }));
+    res.json({ success: true, count: data.length, data });
+});
+
+module.exports = {
+    getResults,
+    formatRaffle,
+    formatRaffles,
+    getRaffles,
+    getRaffleById,
+    toggleRaffleStatus,
+    deleteRaffle,
+    getAllRafflesAdmin,
+};

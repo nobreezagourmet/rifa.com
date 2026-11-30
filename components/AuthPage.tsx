@@ -1,0 +1,179 @@
+import React, { useState, FormEvent } from 'react';
+import { AuthData, AuthMode, User } from '../types';
+import InputField from './InputField';
+import { formatPhoneNumber } from '../utils/formatters';
+import SpinnerIcon from './icons/SpinnerIcon';
+import { apiRequest, getErrorMessage } from '../services/api';
+
+interface AuthPageProps {
+  initialMode?: AuthMode;
+  onBack: () => void;
+  onAuthSuccess: (user: User, token: string) => void;
+}
+
+interface FormData {
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+}
+
+const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, onBack, onAuthSuccess }) => {
+  const [mode, setMode] = useState<AuthMode>(initialMode);
+  const [formData, setFormData] = useState<FormData>({ name: '', email: '', phone: '', password: '' });
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const isLogin = mode === AuthMode.LOGIN;
+
+  const handleInputChange = (field: keyof FormData, value: string) => {
+    setFormData((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const validateForm = (): string => {
+    if (!isLogin && !formData.name.trim()) return 'Nome é obrigatório';
+    if (!formData.email.trim()) return 'E-mail é obrigatório';
+    if (!isLogin) {
+      const digits = formData.phone.replace(/\D/g, '');
+      if (digits.length < 10) return 'Informe um telefone válido com DDD';
+    }
+    // Contas antigas podem ter senha de 6 caracteres: o mínimo de 8 vale só para novos cadastros
+    if (isLogin && !formData.password) return 'Informe sua senha';
+    if (!isLogin && formData.password.length < 8) return 'A senha deve ter pelo menos 8 caracteres';
+    return '';
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+
+    const validationError = validateForm();
+    setError(validationError);
+    if (validationError) return;
+
+    setIsLoading(true);
+    try {
+      const response = await apiRequest<{ success: boolean; data: AuthData }>(
+        isLogin ? '/auth/login' : '/auth/register',
+        {
+          method: 'POST',
+          body: isLogin
+            ? { email: formData.email, password: formData.password }
+            : { name: formData.name, email: formData.email, phone: formData.phone, password: formData.password },
+        }
+      );
+
+      // O cadastro já devolve o token: não é preciso um segundo login.
+      const { token, ...user } = response.data;
+      onAuthSuccess(user, token);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.value.replace(/\D/g, '').length <= 11) {
+      handleInputChange('phone', formatPhoneNumber(e.target.value));
+    }
+  };
+
+  const toggleMode = () => {
+    setMode(isLogin ? AuthMode.REGISTER : AuthMode.LOGIN);
+    setError('');
+  };
+
+  return (
+    <div className="min-h-[80vh] flex items-center justify-center p-4">
+      <div className="max-w-md w-full space-y-6 bg-white border border-gray-200 rounded-2xl shadow-xl p-6 md:p-8">
+        <div className="text-center">
+          <h2 className="text-3xl font-extrabold text-gray-900 mb-2">{isLogin ? 'Bem-vindo de volta!' : 'Criar conta'}</h2>
+          <p className="text-gray-500">
+            {isLogin ? 'Faça login para continuar' : 'Preencha os dados para criar sua conta'}
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          {!isLogin && (
+            <InputField
+              id="auth-name"
+              label="Nome completo"
+              type="text"
+              autoComplete="name"
+              maxLength={100}
+              value={formData.name}
+              onChange={(e) => handleInputChange('name', e.target.value)}
+              required
+            />
+          )}
+
+          <InputField
+            id="auth-email"
+            label="E-mail"
+            type="email"
+            autoComplete="email"
+            value={formData.email}
+            onChange={(e) => handleInputChange('email', e.target.value)}
+            required
+          />
+
+          {!isLogin && (
+            <InputField
+              id="auth-phone"
+              label="Telefone com DDD"
+              type="tel"
+              autoComplete="tel"
+              value={formData.phone}
+              onChange={handlePhoneChange}
+              maxLength={15}
+              required
+            />
+          )}
+
+          <InputField
+            id="auth-password"
+            label={isLogin ? 'Senha' : 'Senha (mínimo 8 caracteres)'}
+            type="password"
+            autoComplete={isLogin ? 'current-password' : 'new-password'}
+            value={formData.password}
+            onChange={(e) => handleInputChange('password', e.target.value)}
+            required
+          />
+
+          {error && (
+            <div role="alert" className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={isLoading}
+            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3 rounded-xl font-bold transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
+          >
+            {isLoading ? (
+              <>
+                <SpinnerIcon className="w-5 h-5 mr-2 animate-spin" />
+                {isLogin ? 'Entrando...' : 'Cadastrando...'}
+              </>
+            ) : (
+              isLogin ? 'Entrar' : 'Criar conta'
+            )}
+          </button>
+        </form>
+
+        <div className="text-center">
+          <button type="button" onClick={toggleMode} className="text-emerald-700 hover:text-emerald-800 font-medium transition-colors">
+            {isLogin ? 'Não tem uma conta? Criar conta' : 'Já tem uma conta? Fazer login'}
+          </button>
+        </div>
+
+        <button type="button" onClick={onBack} className="w-full text-gray-500 hover:text-gray-900 transition-colors">
+          ← Voltar
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export default AuthPage;

@@ -1,0 +1,37 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependências e build
+node_modules
+dist
+dist-ssr
+
+# Variáveis de ambiente (segredos) — apenas os .example são versionados
+.env
+.env.*
+!.env.example
+*.local
+
+# Imagens enviadas pelo painel (ficam no servidor, não no repositório)
+backend/uploads/
+
+# Backups
+*.bak
+
+# Editor / SO
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

@@ -1,0 +1,46 @@
+# Blueprint do Render: cria o backend (API + painel admin) a partir deste repositório.
+# No Render: New → Blueprint → escolha o repositório. As variáveis marcadas com
+# "sync: false" são pedidas na tela (cole os valores lá, NUNCA no código).
+services:
+  - type: web
+    name: rafflehub-api
+    runtime: node
+    rootDir: backend
+    # "free" dorme após 15 min sem acesso: o 1º acesso leva ~50 s e o aviso de PIX pago
+    # pode atrasar. Para vender de verdade, troque para "starter" (pago, sempre ligado).
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: JWT_SECRET
+        generateValue: true  # o Render gera um segredo aleatório forte
+      - key: MONGO_URI
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false          # endereço do site, ex.: https://rafflehub.netlify.app
+      - key: PUBLIC_URL
+        sync: false          # endereço deste backend, ex.: https://rafflehub-api.onrender.com
+      - key: TRUST_PROXY
+        value: "1"
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: ADMIN_JWT_EXPIRES_IN
+        value: 12h
+      - key: RESERVATION_MINUTES
+        value: "30"
+      - key: MAX_QUOTAS_PER_ORDER
+        value: "10000"
+      - key: XFLOW_API_URL
+        sync: false
+      - key: XFLOW_CLIENT_ID
+        sync: false
+      - key: XFLOW_SECRET_KEY
+        sync: false
+      - key: XFLOW_WEBHOOK_SECRET
+        sync: false

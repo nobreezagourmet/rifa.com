@@ -1,0 +1,64 @@
+// Formato de rifa devolvido pela API (backend/controllers/raffleController.js -> formatRaffle)
+export interface Raffle {
+  id: string;
+  creationId: string;
+  sequentialId: number;
+  formattedId: string;
+  completeId: string;
+
+  title: string;
+  description: string;
+  imageUrl: string | null;
+  pricePerQuota: number;
+  totalQuotas: number;
+  availableQuotas: number;
+  soldQuotas: number;
+  progressPercentage: number;
+  quickSelectPackages: number[];
+  status: string;
+  isActive?: boolean;
+
+  totalParticipants: number;
+  createdAt: string;
+}
+
+// Identidade visual configurada no painel admin (GET /api/settings)
+export interface SiteSettings {
+  logoUrl: string | null;
+}
+
+export enum AppView {
+  RAFFLE,
+  AUTH,
+  PAYMENT,
+  MY_NUMBERS,
+  RESULTS,
+  RULES,
+}
+
+export enum AuthMode {
+  LOGIN = 'login',
+  REGISTER = 'register',
+}
+
+export interface User {
+  _id?: string;
+  name: string;
+  email: string;
+  isAdmin?: boolean;
+}
+
+// Resposta da sessão (login/cadastro)
+export interface AuthData extends User {
+  token: string;
+}
+
+// Números do usuário agrupados por rifa (GET /api/auth/my-numbers)
+export interface Purchase {
+  id: string;
+  raffleTitle: string;
+  quotas: number;
+  numbers: string[];
+  pendingNumbers: string[];
+  date: string;
+}
