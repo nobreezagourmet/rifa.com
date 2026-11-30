@@ -117,10 +117,6 @@ userSchema.methods.getFormattedLeadId = function() {
     return `LED-${this.sequentialId.toString().padStart(6, '0')}`;
 };
 
-userSchema.methods.getCompleteLeadId = function() {
-    return `${this.leadId} (${this.getFormattedLeadId()})`;
-};
-
 userSchema.methods.addRaffleParticipation = function(raffleId, quotasPurchased, totalSpent) {
     const existingParticipation = this.participatedRaffles.find(
         p => p.raffleId.toString() === raffleId.toString()

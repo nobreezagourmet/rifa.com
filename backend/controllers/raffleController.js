@@ -166,7 +166,7 @@ const toggleRaffleStatus = asyncHandler(async (req, res) => {
 });
 
 // @desc    Exclui a rifa, suas cotas e a imagem
-// @route   DELETE /api/raffles/:id  (e DELETE /api/admin/raffle/:id)
+// @route   DELETE /api/raffles/:id
 // @access  Private/Admin
 const deleteRaffle = asyncHandler(async (req, res) => {
     ensureValidId(req, res);

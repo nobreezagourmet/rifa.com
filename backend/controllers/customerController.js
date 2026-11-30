@@ -51,32 +51,4 @@ const getAllCustomers = asyncHandler(async (req, res) => {
     res.json({ success: true, count: data.length, total, page, pages: Math.max(1, Math.ceil(total / limit)), data });
 });
 
-// @desc    Estatísticas de clientes
-// @route   GET /api/customers/stats
-// @access  Private/Admin
-const getCustomerStats = asyncHandler(async (req, res) => {
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-
-    const [totalCustomers, adminCustomers, activeCustomers, recentCustomers, monthlyCustomers] = await Promise.all([
-        User.countDocuments(),
-        User.countDocuments({ isAdmin: true }),
-        User.countDocuments({ status: 'active' }),
-        User.countDocuments({ createdAt: { $gte: sevenDaysAgo } }),
-        User.countDocuments({ createdAt: { $gte: thirtyDaysAgo } }),
-    ]);
-
-    res.json({
-        success: true,
-        data: {
-            totalCustomers,
-            adminCustomers,
-            regularCustomers: totalCustomers - adminCustomers,
-            activeCustomers,
-            recentCustomers,
-            monthlyCustomers,
-        },
-    });
-});
-
-module.exports = { getAllCustomers, getCustomerStats };
+module.exports = { getAllCustomers };

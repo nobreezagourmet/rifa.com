@@ -89,9 +89,13 @@ Sem ela, o app usa esse mesmo endereço como padrão.
 | PATCH | `/api/raffles/:id/toggle` | admin |
 | DELETE | `/api/raffles/:id` | admin |
 | POST | `/api/admin/create-raffle` (multipart, campo `image`) | admin |
-| GET | `/api/admin/stats` · `/api/admin/raffles` · `/api/admin/raffle/:id` | admin |
+| GET | `/api/admin/stats` · `/api/admin/refunds` · `/api/admin/swaps` | admin |
+| GET | `/api/admin/raffle/:id/buyers` · `/api/admin/customer/:id/numbers` | admin |
+| GET · POST | `/api/admin/raffle/:id/draw` (verificar · confirmar sorteio) | admin |
+| POST · DELETE | `/api/admin/settings/logo` | admin |
 | POST | `/api/admin/swap-quota` | admin |
-| GET | `/api/customers` · `/api/leads` · `/api/leads/stats` · `/api/leads/:id` | admin |
+| GET | `/api/customers?q=&page=&limit=` | admin |
+| GET | `/api/raffles/results` · `/api/settings` | público |
 
 ## Segurança e pagamento
 

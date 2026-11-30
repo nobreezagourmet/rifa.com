@@ -6,7 +6,7 @@ const User = require('../models/User');
 const QuotaSwap = require('../models/QuotaSwap');
 const Order = require('../models/Order');
 const { deleteImage } = require('../middleware/uploadMiddleware');
-const { formatRaffle, formatRaffles, deleteRaffle } = require('./raffleController');
+const { formatRaffle } = require('./raffleController');
 
 const DEFAULT_PACKAGES = [10, 50, 100, 500];
 
@@ -350,33 +350,6 @@ const createRaffle = asyncHandler(async (req, res) => {
     });
 });
 
-// @desc    Lista todas as rifas
-// @route   GET /api/admin/raffles
-// @access  Private/Admin
-const getRaffles = asyncHandler(async (req, res) => {
-    const raffles = await Raffle.find({}).sort({ createdAt: -1 });
-    res.json({ success: true, data: await formatRaffles(raffles, req, { includePrivate: true }) });
-});
-
-// @desc    Detalhe de uma rifa
-// @route   GET /api/admin/raffle/:id
-// @access  Private/Admin
-const getRaffle = asyncHandler(async (req, res) => {
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-        res.status(400);
-        throw new Error('ID de rifa inválido');
-    }
-
-    const raffle = await Raffle.findById(req.params.id);
-    if (!raffle) {
-        res.status(404);
-        throw new Error('Rifa não encontrada');
-    }
-
-    const [data] = await formatRaffles([raffle], req, { includePrivate: true });
-    res.json({ success: true, data });
-});
-
 // @desc    Compradores de uma rifa e os números de cada um
 //          (`numbers` = pagos; `pendingNumbers` = reservados aguardando pagamento)
 // @route   GET /api/admin/raffle/:id/buyers
@@ -517,4 +490,4 @@ const getRefunds = asyncHandler(async (req, res) => {
     });
 });
 
-module.exports = { getRefunds, getStats, swapQuota, getSwaps, previewDraw, confirmDraw, createRaffle, deleteRaffle, getRaffles, getRaffle, getRaffleBuyers, getCustomerNumbers };
+module.exports = { getRefunds, getStats, swapQuota, getSwaps, previewDraw, confirmDraw, createRaffle, getRaffleBuyers, getCustomerNumbers };

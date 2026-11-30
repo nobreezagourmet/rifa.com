@@ -9,19 +9,9 @@ interface RaffleListResponse {
   data: Raffle[];
 }
 
-interface SingleRaffleResponse {
-  success: boolean;
-  data: Raffle;
-}
-
 class RaffleService {
   static async getRaffles(): Promise<Raffle[]> {
     const response = await apiRequest<RaffleListResponse>('/raffles');
-    return response.data;
-  }
-
-  static async getRaffleById(id: string): Promise<Raffle> {
-    const response = await apiRequest<SingleRaffleResponse>(`/raffles/${encodeURIComponent(id)}`);
     return response.data;
   }
 

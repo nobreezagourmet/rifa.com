@@ -13,7 +13,6 @@ const userRoutes = require('./routes/userRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const raffleRoutes = require('./routes/raffleRoutes');
-const leadRoutes = require('./routes/leadRoutes');
 const customerRoutes = require('./routes/customerRoutes');
 const { getSiteSettings } = require('./controllers/settingsController');
 const { securityHeaders, adminCsp, limits } = require('./middleware/security');
@@ -124,7 +123,6 @@ app.use('/api/auth', userRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/raffles', raffleRoutes);
-app.use('/api/leads', leadRoutes);
 app.use('/api/customers', customerRoutes);
 app.get('/api/settings', getSiteSettings);
 
