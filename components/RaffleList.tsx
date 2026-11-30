@@ -34,7 +34,7 @@ const RaffleImage: React.FC<{ raffle: Raffle }> = ({ raffle }) => {
 const RaffleCard: React.FC<{ raffle: Raffle; onSelect?: (raffle: Raffle, quantity?: number) => void }> = ({ raffle, onSelect }) => {
   const soldOut = raffle.availableQuotas <= 0;
   const combos = (raffle.quickSelectPackages || [])
-    .filter((p) => p <= raffle.availableQuotas)
+    .filter((p) => p <= raffle.availableQuotas && (!raffle.maxPerOrder || p <= raffle.maxPerOrder))
     .slice(0, MAX_COMBOS);
   const popular = combos.length > 1 ? combos[Math.floor(combos.length / 2)] : undefined;
 

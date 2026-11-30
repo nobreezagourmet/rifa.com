@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "build:admin-css": "tailwindcss -c tailwind.admin.config.js -i admin.tailwind.css -o backend/public/admin.css --minify"
+    "build:admin-css": "tailwindcss -c tailwind.admin.config.js -i admin.tailwind.css -o backend/public/admin.css --minify",
+    "build:admin-vendor": "esbuild node_modules/qrcode/lib/browser.js --bundle --platform=browser --format=iife --global-name=QRCode --minify --legal-comments=inline --outfile=backend/public/vendor/qrcode.min.js"
   },
   "dependencies": {
     "qrcode": "^1.5.4",

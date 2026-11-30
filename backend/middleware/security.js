@@ -2,6 +2,11 @@
 //  - headers de segurança (equivalente ao essencial do helmet)
 //  - limite de requisições por janela de tempo (contra força bruta e robôs)
 
+const crypto = require('crypto');
+const mongoose = require('mongoose');
+const RateLimit = require('../models/RateLimit');
+const { maskEmail } = require('../utils/mask');
+
 const isProduction = () => process.env.NODE_ENV === 'production';
 
 // ---------- Headers de segurança ----------
@@ -50,16 +55,77 @@ const uploadsCsp = (req, res, next) => {
 };
 
 // ---------- Limite de requisições ----------
-// Contador em memória por chave (ex.: IP, IP+e-mail). Suficiente para um único
-// servidor (Render). Se um dia houver várias instâncias, trocar por Redis.
-const buckets = new Map();
+// Contadores dos limites de segurança ficam no MongoDB (sobrevivem a reinícios
+// e valeriam mesmo com várias instâncias). Se o banco falhar, cai para a
+// memória em vez de deixar passar sem limite.
+const memory = new Map();
 
 setInterval(() => {
     const now = Date.now();
-    for (const [key, bucket] of buckets) {
-        if (bucket.resetAt <= now) buckets.delete(key);
+    for (const [key, bucket] of memory) {
+        if (bucket.resetAt <= now) memory.delete(key);
     }
 }, 60 * 1000).unref();
+
+const memoryHit = (id, windowMs) => {
+    const now = Date.now();
+    let bucket = memory.get(id);
+    if (!bucket || bucket.resetAt <= now) {
+        bucket = { count: 0, resetAt: now + windowMs };
+        memory.set(id, bucket);
+    }
+    bucket.count += 1;
+    return { count: bucket.count, resetAt: bucket.resetAt };
+};
+
+// Nem e-mail nem IP ficam gravados em texto no banco
+const hashKey = (id) => crypto.createHash('sha256').update(id).digest('hex');
+const dbReady = () => mongoose.connection.readyState === 1;
+
+// +1 no contador (atômico). Janela vencida = recomeça do 1.
+const dbHit = async (id, windowMs) => {
+    const now = new Date();
+    const active = { $gt: ['$resetAt', now] };
+    const doc = await RateLimit.collection.findOneAndUpdate(
+        { _id: hashKey(id) },
+        [{
+            $set: {
+                count: { $cond: [active, { $add: ['$count', 1] }, 1] },
+                resetAt: { $cond: [active, '$resetAt', new Date(now.getTime() + windowMs)] },
+            },
+        }],
+        { upsert: true, returnDocument: 'after' }
+    );
+    return { count: doc.count, resetAt: doc.resetAt.getTime() };
+};
+
+const hit = async (id, windowMs) => {
+    if (dbReady()) {
+        try {
+            return await dbHit(id, windowMs);
+        } catch (error) {
+            console.error('[rate-limit] banco indisponível, usando memória:', error.message);
+        }
+    }
+    return memoryHit(id, windowMs);
+};
+
+const peek = async (id) => {
+    if (dbReady()) {
+        try {
+            const doc = await RateLimit.collection.findOne({ _id: hashKey(id) });
+            return doc ? { count: doc.count, resetAt: doc.resetAt.getTime() } : null;
+        } catch (error) {
+            console.error('[rate-limit] banco indisponível, usando memória:', error.message);
+        }
+    }
+    return memory.get(id) || null;
+};
+
+const clear = async (id) => {
+    memory.delete(id);
+    if (dbReady()) await RateLimit.collection.deleteOne({ _id: hashKey(id) }).catch(() => {});
+};
 
 /**
  * @param {object} opts
@@ -68,66 +134,59 @@ setInterval(() => {
  * @param {number} opts.max      máximo de requisições na janela
  * @param {(req) => string} [opts.key] chave extra além do IP (ex.: e-mail)
  * @param {string} opts.message  mensagem de erro
+ * @param {boolean} [opts.persistent=true] false = só memória (limite geral, alto volume)
  */
-const rateLimit = ({ name, windowMs, max, key, message }) => (req, res, next) => {
-    const extra = key ? key(req) : '';
-    const id = `${name}|${req.ip}|${extra}`;
-    const now = Date.now();
+const rateLimit = ({ name, windowMs, max, key, message, persistent = true }) => async (req, res, next) => {
+    try {
+        const extra = key ? key(req) : '';
+        const id = `${name}|${req.ip}|${extra}`;
+        const bucket = persistent ? await hit(id, windowMs) : memoryHit(id, windowMs);
 
-    let bucket = buckets.get(id);
-    if (!bucket || bucket.resetAt <= now) {
-        bucket = { count: 0, resetAt: now + windowMs };
-        buckets.set(id, bucket);
+        if (bucket.count > max) {
+            const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - Date.now()) / 1000));
+            res.setHeader('Retry-After', String(retryAfter));
+            if (bucket.count === max + 1) {
+                console.warn(`[rate-limit] ${name} bloqueado: ${req.ip}${extra ? ` (${maskEmail(extra)})` : ''}`);
+            }
+            return res.status(429).json({
+                success: false,
+                message: `${message} Tente novamente em ${Math.ceil(retryAfter / 60)} minuto(s).`,
+            });
+        }
+        return next();
+    } catch (error) {
+        return next(error);
     }
-    bucket.count += 1;
-
-    if (bucket.count > max) {
-        const retryAfter = Math.ceil((bucket.resetAt - now) / 1000);
-        res.setHeader('Retry-After', String(retryAfter));
-        console.warn(`[rate-limit] ${name} bloqueado: ${req.ip}${extra ? ` (${extra})` : ''}`);
-        return res.status(429).json({
-            success: false,
-            message: `${message} Tente novamente em ${Math.ceil(retryAfter / 60)} minuto(s).`,
-        });
-    }
-    next();
 };
 
-// ---------- Bloqueio de conta por senhas erradas (de qualquer IP) ----------
+// ---------- Bloqueio de conta por falhas (de qualquer IP) ----------
 // Pega ataques distribuídos (botnet com milhares de IPs) contra UMA conta.
 // Conta só falhas; um login certo zera o contador.
-const FAIL_WINDOW_MS = 30 * 60 * 1000;
-const FAIL_MAX = 15;
-const failures = new Map();
-
-setInterval(() => {
-    const now = Date.now();
-    for (const [key, entry] of failures) {
-        if (entry.resetAt <= now) failures.delete(key);
-    }
-}, 60 * 1000).unref();
-
-const accountLock = {
-    // Segundos restantes de bloqueio (0 = liberado)
-    remaining(email) {
-        const entry = failures.get(email);
-        if (!entry || entry.resetAt <= Date.now() || entry.count < FAIL_MAX) return 0;
-        return Math.ceil((entry.resetAt - Date.now()) / 1000);
-    },
-    fail(email) {
-        const now = Date.now();
-        let entry = failures.get(email);
-        if (!entry || entry.resetAt <= now) {
-            entry = { count: 0, resetAt: now + FAIL_WINDOW_MS };
-            failures.set(email, entry);
-        }
-        entry.count += 1;
-        if (entry.count === FAIL_MAX) console.warn(`[segurança] conta ${email} bloqueada por ${FAIL_MAX} senhas erradas`);
-    },
-    success(email) {
-        failures.delete(email);
-    },
+const failureLock = ({ name, windowMs, max, label }) => {
+    const id = (email) => `${name}|${email}`;
+    return {
+        max,
+        // Segundos restantes de bloqueio (0 = liberado)
+        async remaining(email) {
+            const entry = await peek(id(email));
+            if (!entry || entry.resetAt <= Date.now() || entry.count < max) return 0;
+            return Math.ceil((entry.resetAt - Date.now()) / 1000);
+        },
+        async fail(email) {
+            const entry = await hit(id(email), windowMs);
+            if (entry.count === max) console.warn(`[segurança] conta ${maskEmail(email)} bloqueada: ${max} ${label}`);
+        },
+        async success(email) {
+            await clear(id(email));
+        },
+    };
 };
+
+// 15 senhas (ou códigos) errados em 30 min bloqueiam a conta
+const accountLock = failureLock({ name: 'bloqueio-conta', windowMs: 30 * 60 * 1000, max: 15, label: 'senhas erradas' });
+// Códigos 2FA errados COM a senha certa: só quem já tem a senha chega aqui,
+// então um estranho não consegue esgotar este limite para trancar o admin.
+const twoFactorLock = failureLock({ name: 'bloqueio-2fa', windowMs: 30 * 60 * 1000, max: 10, label: 'códigos 2FA errados' });
 
 const MIN = 60 * 1000;
 const emailKey = (req) => (typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 254) : '');
@@ -141,8 +200,10 @@ const limits = {
     register: rateLimit({ name: 'cadastro', windowMs: 60 * MIN, max: 10, message: 'Muitos cadastros feitos a partir desta conexão.' }),
     // Pedidos/reservas: impede robôs de travar as cotas
     createOrder: rateLimit({ name: 'pedido', windowMs: 10 * MIN, max: 15, message: 'Muitos pedidos em pouco tempo.' }),
-    // Limite geral da API (por IP)
-    api: rateLimit({ name: 'api', windowMs: 1 * MIN, max: 300, message: 'Muitas requisições.' }),
+    // Ativar/desativar 2FA (exige senha): impede adivinhar a senha por aqui
+    twoFactor: rateLimit({ name: '2fa', windowMs: 15 * MIN, max: 10, message: 'Muitas tentativas na verificação em duas etapas.' }),
+    // Limite geral da API (por IP): só memória — é alto volume e não protege segredo nenhum
+    api: rateLimit({ name: 'api', windowMs: 1 * MIN, max: 300, message: 'Muitas requisições.', persistent: false }),
 };
 
-module.exports = { securityHeaders, adminCsp, uploadsCsp, rateLimit, limits, accountLock };
+module.exports = { securityHeaders, adminCsp, uploadsCsp, rateLimit, limits, accountLock, twoFactorLock };

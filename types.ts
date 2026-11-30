@@ -15,6 +15,8 @@ export interface Raffle {
   soldQuotas: number;
   progressPercentage: number;
   quickSelectPackages: number[];
+  // Máximo de cotas num único pedido (definido pelo servidor)
+  maxPerOrder?: number;
   status: string;
   isActive?: boolean;
 

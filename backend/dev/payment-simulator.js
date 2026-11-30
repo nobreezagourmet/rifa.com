@@ -1,0 +1,142 @@
+// Simulador LOCAL do gateway PIX (somente teste) — porta 5056.
+// Faz o papel da XFLOW: gera um "PIX" de mentira e, quando você clica em
+// "Simular pagamento", envia ao backend o webhook assinado com o transactionId
+// do pedido, exatamente como o gateway real faria.
+// Uso (na pasta backend):  npm run dev:pay      → http://127.0.0.1:5056
+// No backend/.env local: XFLOW_API_URL=http://127.0.0.1:5056/v1
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+
+require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
+const mongoose = require('mongoose');
+
+if (process.env.NODE_ENV === 'production') {
+    console.error('Simulador de pagamento não pode rodar em produção.');
+    process.exit(1);
+}
+
+const PORT = 5056;
+const BACKEND_URL = `http://127.0.0.1:${process.env.PORT || 5000}`;
+const SECRET = process.env.XFLOW_WEBHOOK_SECRET;
+
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const readBody = (req) => new Promise((resolve) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => resolve(b)); });
+const sendJson = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+
+const sendWebhook = async (payload) => {
+    const body = JSON.stringify(payload);
+    const signature = crypto.createHmac('sha256', SECRET).update(body).digest('hex');
+    const res = await fetch(`${BACKEND_URL}/api/payment/webhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-xflow-signature': signature },
+        body,
+    });
+    const data = await res.json().catch(() => ({}));
+    return `${res.status} — ${data.message || ''}`;
+};
+
+const listOrders = (db) => db.collection('orders').aggregate([
+    { $sort: { createdAt: -1 } },
+    { $limit: 30 },
+    { $lookup: { from: 'raffles', localField: 'raffleId', foreignField: '_id', as: 'raffle' } },
+    { $lookup: { from: 'users', localField: 'userId', foreignField: '_id', as: 'user' } },
+]).toArray();
+
+const STATUS = { pending: ['Aguardando pagamento', '#92400e', '#fef3c7'], paid: ['Pago', '#065f46', '#d1fae5'], expired: ['Expirado', '#374151', '#e5e7eb'], cancelled: ['Cancelado', '#991b1b', '#fee2e2'] };
+
+const page = (orders, message) => `<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador de pagamento (local)</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #f9fafb; color: #111827; margin: 0; padding: 24px; }
+  main { max-width: 780px; margin: 0 auto; }
+  .warn { background: #fef3c7; color: #92400e; padding: 12px 16px; border-radius: 8px; margin-bottom: 20px; }
+  .ok { background: #d1fae5; color: #065f46; padding: 12px 16px; border-radius: 8px; margin-bottom: 20px; }
+  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+  .nums { font-family: monospace; color: #6b7280; word-break: break-all; margin: 8px 0 12px; font-size: 13px; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+  button { border: 0; border-radius: 8px; padding: 9px 14px; font-weight: 600; cursor: pointer; margin-right: 6px; }
+  .pay { background: #059669; color: #fff; } .fail { background: #e5e7eb; color: #111827; }
+  a { color: #2563eb; }
+</style></head><body><main>
+<h1>Simulador do gateway PIX</h1>
+<div class="warn">⚠️ Ferramenta de TESTE LOCAL. Ela faz o papel do banco: ao clicar, envia ao backend o webhook
+assinado (HMAC) com o <b>transactionId</b> do pedido, como a XFLOW faria. Não existe em produção.</div>
+${message ? `<div class="ok">${esc(message)}</div>` : ''}
+<p><a href="/">Atualizar</a> · Faça uma compra no site: <a href="http://localhost:3000">localhost:3000</a></p>
+<h2>Últimos pedidos (${orders.length})</h2>
+${orders.length === 0 ? '<p>Nenhum pedido ainda.</p>' : ''}
+${orders.map((o) => {
+    const [label, fg, bg] = STATUS[o.status] || [o.status, '#111', '#eee'];
+    const late = o.status !== 'pending' && o.status !== 'paid';
+    return `<div class="card">
+  <span class="tag" style="color:${fg};background:${bg}">${esc(label)}</span>
+  <strong>${esc(o.user[0] ? o.user[0].name : 'usuário removido')}</strong> (${esc(o.user[0] ? o.user[0].email : '')})<br>
+  Rifa: ${esc(o.raffle[0] ? o.raffle[0].title : 'rifa removida')} — ${o.quantity} cota(s) — R$ ${Number(o.amount).toFixed(2)}<br>
+  <small>Transação: ${esc(o.transactionId)} · expira ${esc(new Date(o.expiresAt).toLocaleTimeString('pt-BR'))}</small>
+  ${o.shortfall ? `<br><small style="color:#b91c1c">Faltaram ${o.shortfall} cota(s): reembolsar</small>` : ''}
+  ${o.replacedNumbers && o.replacedNumbers.length ? `<br><small>Substituídos (pagamento atrasado): ${esc(o.replacedNumbers.join(', '))}</small>` : ''}
+  <div class="nums">${esc((o.numbers || []).join(', '))}</div>
+  ${o.status !== 'paid' ? `<form method="post" action="/simular" style="display:inline">
+    <input type="hidden" name="tx" value="${esc(o.transactionId)}">
+    <button class="pay" name="status" value="approved">${late ? 'Simular pagamento ATRASADO' : 'Simular pagamento aprovado'}</button>
+    ${o.status === 'pending' ? '<button class="fail" name="status" value="cancelled">Simular PIX cancelado</button>' : ''}
+  </form>` : ''}
+</div>`;
+}).join('')}
+</main></body></html>`;
+
+(async () => {
+    const conn = await mongoose.createConnection(process.env.MONGO_URI).asPromise();
+    const { db } = conn;
+
+    http.createServer(async (req, res) => {
+        try {
+            const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
+
+            // Só este computador: recusa outro "Host" (DNS rebinding) e formulários
+            // enviados por outros sites abertos no navegador (CSRF).
+            const self = [`127.0.0.1:${PORT}`, `localhost:${PORT}`];
+            const origin = req.headers.origin;
+            if (!self.includes(req.headers.host) || (origin && !self.some((h) => origin === `http://${h}`))) {
+                return sendJson(res, 403, { message: 'origem não permitida' });
+            }
+
+            if (req.method === 'POST' && url.pathname === '/v1/pix/payments') {
+                const p = JSON.parse((await readBody(req)) || '{}');
+                console.log(`[gateway] PIX de teste: R$ ${p.amount} — ${p.description}`);
+                return sendJson(res, 200, {
+                    transaction_id: `tx_local_${p.order_id}`,
+                    pix_copy_paste: `PIX-DE-TESTE-LOCAL-NAO-PAGAR-${p.order_id}`,
+                    qr_code_base64: null,
+                });
+            }
+
+            if (req.method === 'POST' && url.pathname === '/simular') {
+                const form = new URLSearchParams(await readBody(req));
+                const tx = form.get('tx');
+                const status = form.get('status') === 'cancelled' ? 'cancelled' : 'approved';
+                const order = await db.collection('orders').findOne({ transactionId: tx });
+                const result = await sendWebhook({ transactionId: tx, status, amount: order ? order.amount : undefined });
+                const msg = `Webhook "${status}" enviado para ${tx}: backend respondeu ${result}`;
+                console.log(`[gateway] ${msg}`);
+                res.writeHead(303, { Location: `/?resultado=${encodeURIComponent(msg)}` });
+                return res.end();
+            }
+
+            if (req.method === 'GET' && url.pathname === '/') {
+                res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+                return res.end(page(await listOrders(db), url.searchParams.get('resultado')));
+            }
+
+            sendJson(res, 404, { message: 'não encontrado' });
+        } catch (error) {
+            console.error('[gateway] erro:', error);
+            sendJson(res, 500, { message: error.message });
+        }
+    }).listen(PORT, '127.0.0.1', () => console.log(`[gateway] Simulador de pagamento: http://127.0.0.1:${PORT}`));
+})().catch((error) => {
+    console.error('[gateway] falhou:', error);
+    process.exit(1);
+});

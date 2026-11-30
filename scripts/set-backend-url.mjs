@@ -1,7 +1,8 @@
-// Troca o endereço do backend em todos os lugares que o site usa:
-//   - services/api.ts   (endereço padrão da API, se VITE_API_URL não for definido)
-//   - vercel.json       (CSP: img-src e connect-src)
-//   - netlify.toml      (CSP: img-src e connect-src)
+// Libera o endereço do backend na CSP do site (img-src e connect-src):
+//   - vercel.json
+//   - netlify.toml
+// O site em si lê o endereço da variável VITE_API_URL (painel da Netlify/Vercel);
+// não existe endereço fixo no código. O build falha se os dois não baterem.
 // Uso: node scripts/set-backend-url.mjs https://rafflehub-api.onrender.com
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -17,27 +18,26 @@ if (url.protocol !== 'https:') {
   console.error('O backend em produção precisa usar https://');
   process.exit(1);
 }
+if (url.pathname !== '/' || url.search || url.hash) {
+  console.error(`Informe só o endereço do backend, sem caminho (ex.: ${url.origin})`);
+  process.exit(1);
+}
 const origin = url.origin;
 
-const files = {
-  'services/api.ts': (s) => s.replace(
-    /const DEFAULT_API_URL = '[^']*';/,
-    `const DEFAULT_API_URL = '${origin}/api';`
-  ),
-  'vercel.json': (s) => s.replace(/(img-src 'self' data: blob: )https:\/\/[^\s;]+/, `$1${origin}`)
-    .replace(/(connect-src 'self' )https:\/\/[^\s;]+/, `$1${origin}`),
-  'netlify.toml': (s) => s.replace(/(img-src 'self' data: blob: )https:\/\/[^\s;]+/, `$1${origin}`)
-    .replace(/(connect-src 'self' )https:\/\/[^\s;]+/, `$1${origin}`),
-};
+const setCsp = (s) => s
+  .replace(/(img-src 'self' data: blob: )https:\/\/[^\s;"]+/, `$1${origin}`)
+  .replace(/(connect-src 'self' )https:\/\/[^\s;"]+/, `$1${origin}`);
 
-for (const [file, update] of Object.entries(files)) {
+for (const file of ['vercel.json', 'netlify.toml']) {
   const before = readFileSync(file, 'utf8');
-  const after = update(before);
-  if (!after.includes(origin)) {
+  const after = setCsp(before);
+  if (!after.includes(`img-src 'self' data: blob: ${origin}`) || !after.includes(`connect-src 'self' ${origin}`)) {
     console.error(`❌ ${file}: não encontrei onde trocar o endereço`);
     process.exit(1);
   }
   writeFileSync(file, after);
   console.log(`${before === after ? '=' : '✔'} ${file}`);
 }
-console.log(`\nBackend definido como ${origin}. Rode "npm run build" e publique o site de novo.`);
+console.log(`\nBackend liberado na CSP: ${origin}`);
+console.log(`Agora, no painel da Netlify/Vercel, defina VITE_API_URL=${origin}/api e publique o site de novo.`);
+console.log(`E no Render, coloque o endereço do site em CORS_ORIGINS.`);

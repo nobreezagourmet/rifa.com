@@ -2,11 +2,11 @@
 
 | Parte | Tecnologia | Onde roda |
 |---|---|---|
-| Site do cliente (raiz do projeto) | React 19 + Vite + TypeScript | Vercel — https://dark-fawn-phi.vercel.app |
-| API + painel admin (`backend/`) | Node.js + Express + MongoDB (Mongoose) | Render — https://ddevs-86w2.onrender.com |
+| Site do cliente (raiz do projeto) | React 19 + Vite + TypeScript | Netlify ou Vercel |
+| API + painel admin (`backend/`) | Node.js + Express + MongoDB (Mongoose) | Render |
 
 O painel administrativo é servido pelo próprio backend em **`/admin`**
-(ex.: https://ddevs-86w2.onrender.com/admin).
+(ex.: `https://<seu-backend>.onrender.com/admin`).
 
 ## Estrutura
 
@@ -37,7 +37,8 @@ npm run dev               # http://localhost:5000  (painel em /admin)
 Criar (ou recuperar) um administrador:
 
 ```bash
-npm run create-admin -- seu@email.com "UmaSenhaForte123" "Seu Nome"
+npm run create-admin -- seu@email.com "Seu Nome"
+# a senha é pedida na tela, sem aparecer (não fica no histórico do terminal)
 ```
 
 Se o e-mail já existir, o usuário vira admin e a senha é redefinida.
@@ -60,8 +61,10 @@ npm run build             # build de produção em dist/
 
 > **Passo a passo completo (banco → backend → site → teste): [DEPLOY.md](DEPLOY.md).**
 
-**Vercel (frontend):** defina a variável `VITE_API_URL` (ex.: `https://ddevs-86w2.onrender.com/api`).
-Sem ela, o app usa esse mesmo endereço como padrão.
+**Netlify/Vercel (frontend):** rode `node scripts/set-backend-url.mjs https://<seu-backend>` (libera o
+backend na CSP) e defina a variável `VITE_API_URL` (ex.: `https://<seu-backend>.onrender.com/api`).
+Não existe endereço padrão no código: **o build falha** sem `VITE_API_URL`, sem https ou se a CSP
+não liberar esse backend.
 
 **Render (backend):** diretório raiz `backend`, comando `npm start`. Variáveis:
 
@@ -70,9 +73,9 @@ Sem ela, o app usa esse mesmo endereço como padrão.
 | `MONGO_URI` | sim | conexão do MongoDB Atlas |
 | `JWT_SECRET` | sim | segredo aleatório longo (veja `.env.example`) |
 | `NODE_ENV` | sim | `production` |
-| `JWT_EXPIRES_IN` | não | validade do login (padrão `7d`) |
-| `CORS_ORIGINS` | não | domínios do frontend, separados por vírgula |
-| `PUBLIC_URL` | não | URL pública do backend (links das imagens) |
+| `JWT_EXPIRES_IN` | não | validade do login dos clientes (padrão `2d`) |
+| `CORS_ORIGINS` | **sim** (produção) | endereço(s) do site, separados por vírgula; só https, sem caminho. Sem ele o servidor não sobe |
+| `PUBLIC_URL` | **sim** (produção) | URL pública do backend (links das imagens). Sem ele o servidor não sobe |
 | `XFLOW_API_URL`, `XFLOW_CLIENT_ID`, `XFLOW_SECRET_KEY`, `XFLOW_WEBHOOK_SECRET` | para vender | gateway PIX |
 
 ## API
@@ -102,7 +105,7 @@ Sem ela, o app usa esse mesmo endereço como padrão.
 - **Pedidos (`Order`)**: cada compra gera um pedido salvo no banco. O webhook localiza o pedido
   pelo `transactionId` (ou `orderId`) e entrega as cotas do pedido. Números e cliente **nunca**
   vêm do payload do gateway. Webhook repetido não entrega em dobro; valor pago menor é recusado.
-- **Reservas expiram** após `RESERVATION_MINUTES` (padrão 30). Um pagamento que chega depois
+- **Reservas expiram** após `RESERVATION_MINUTES` (padrão 15). Um pagamento que chega depois
   recebe os mesmos números (ou substitutos sorteados); se não houver cotas livres, o pedido fica
   `paid` com `shortfall > 0` e o log avisa para **reembolsar** o cliente.
 - **Limite de tentativas** (por IP): login 8/15 min por conta e 40/15 min por IP, cadastro 10/hora,
@@ -110,6 +113,16 @@ Sem ela, o app usa esse mesmo endereço como padrão.
   bloqueiam a conta por 30 min** — contra ataques distribuídos (botnet). Contadores em memória
   (uma instância só). `TRUST_PROXY` (padrão 1 = Render) define quantos proxies são confiáveis.
 - **Um pedido pendente por cliente em cada rifa**, garantido por índice único no banco.
+- **Contra robôs que reservam e não pagam**: no máximo `MAX_ORDER_PERCENT`% da rifa por pedido
+  (padrão 20%, mínimo 10 cotas, teto `MAX_QUOTAS_PER_ORDER` = 5.000); por conta, na última hora,
+  no máximo 2x esse limite em cotas não pagas na mesma rifa e `MAX_UNPAID_ORDERS_PER_HOUR` (5) PIX
+  não pagos no total. Cadastro com CAPTCHA (Cloudflare Turnstile): `TURNSTILE_SECRET_KEY` (backend) e
+  `VITE_TURNSTILE_SITE_KEY` (site) são obrigatórios em produção.
+- **Bloqueio de conta não tranca o dono**: com a conta bloqueada por senhas erradas (de terceiros),
+  o admin com 2FA ainda entra mandando senha **e** código certos na mesma tentativa. Códigos 2FA
+  errados têm limite próprio (10 por 30 min), que só conta quando a senha está certa.
+- **Pagamento depois do sorteio** não entrega números: o pedido vai para a lista de reembolso.
+  Ao sortear, os PIX pendentes da rifa são cancelados.
 - **Reembolsos**: pagamentos atrasados sem cotas livres aparecem em destaque no topo do painel.
 - **Sem scripts de terceiros**: o Tailwind é compilado no build (site e painel). O site em produção
   tem CSP e headers de segurança no `vercel.json` — **se o endereço do backend mudar, atualize

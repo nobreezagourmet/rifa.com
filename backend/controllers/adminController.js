@@ -7,6 +7,7 @@ const QuotaSwap = require('../models/QuotaSwap');
 const Order = require('../models/Order');
 const { deleteImage } = require('../middleware/uploadMiddleware');
 const { formatRaffle } = require('./raffleController');
+const { closeOrder } = require('../services/reservationService');
 
 const DEFAULT_PACKAGES = [10, 50, 100, 500];
 
@@ -210,6 +211,13 @@ const confirmDraw = asyncHandler(async (req, res) => {
         throw error;
     } finally {
         await session.endSession();
+    }
+
+    // Rifa encerrada: PIX ainda não pagos são cancelados e as reservas liberadas.
+    // (Se alguém pagar um desses PIX depois, vai para a lista de reembolso.)
+    const pending = await Order.find({ raffleId: raffle._id, status: 'pending' }).select('_id');
+    for (const { _id } of pending) {
+        await closeOrder(_id, 'cancelled').catch((error) => console.error(`[sorteio] falha ao cancelar pedido ${_id}:`, error.message));
     }
 
     res.json({

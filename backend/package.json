@@ -10,7 +10,9 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "create-admin": "node createAdmin.js"
+    "create-admin": "node createAdmin.js",
+    "dev:db": "node dev/local-db.js",
+    "dev:pay": "node dev/payment-simulator.js"
   },
   "license": "ISC",
   "dependencies": {
@@ -23,5 +25,8 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^8.21.1",
     "multer": "^2.0.2"
+  },
+  "devDependencies": {
+    "mongodb-memory-server-core": "^10.4.3"
   }
 }

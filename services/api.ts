@@ -1,9 +1,11 @@
 // Ponto único de configuração da API.
-// Em produção, defina VITE_API_URL nas variáveis de ambiente da Vercel
-// (ex.: https://ddevs-86w2.onrender.com/api). Localmente, use um arquivo .env.local.
-const DEFAULT_API_URL = 'https://ddevs-86w2.onrender.com/api';
+// Produção: VITE_API_URL é OBRIGATÓRIO (painel da Netlify/Vercel, ex.: https://meu-backend.onrender.com/api);
+// o build falha sem ele (ver vite.config.ts). Não existe endereço fixo no código: um backend
+// apagado cujo nome outra pessoa registrasse passaria a receber as senhas dos clientes.
+// Desenvolvimento: usa o backend local se .env.local não definir outro.
+const DEV_API_URL = 'http://localhost:5000/api';
 
-export const API_BASE_URL = (import.meta.env.VITE_API_URL || DEFAULT_API_URL).replace(/\/+$/, '');
+export const API_BASE_URL = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? DEV_API_URL : '')).replace(/\/+$/, '');
 
 // Origem do backend (sem o sufixo /api) — usada no link do painel admin.
 export const BACKEND_ORIGIN = API_BASE_URL.replace(/\/api$/, '');

@@ -15,7 +15,11 @@ interface RafflePageProps {
 const STEP = 10;
 
 const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, onPurchase, onNavigate }) => {
-  const maxQuantity = Math.max(0, raffle.availableQuotas);
+  const available = Math.max(0, raffle.availableQuotas);
+  // Limite por pedido definido pelo servidor (proteção contra robôs que reservam e não pagam)
+  const perOrderLimit = raffle.maxPerOrder && raffle.maxPerOrder > 0 ? raffle.maxPerOrder : available;
+  const maxQuantity = Math.min(available, perOrderLimit);
+  const limitedByOrder = perOrderLimit < available;
   const [quantity, setQuantity] = useState<number>(Math.min(initialQuantity, maxQuantity));
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -24,7 +28,7 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
     containerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, []);
 
-  const soldOut = maxQuantity === 0;
+  const soldOut = available === 0;
   const packages = useMemo(
     () => (raffle.quickSelectPackages || []).filter((p) => p <= maxQuantity),
     [raffle.quickSelectPackages, maxQuantity]
@@ -122,6 +126,12 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
                   </button>
                 </div>
               </div>
+
+              {limitedByOrder && (
+                <p className="text-center text-sm text-gray-500 -mt-3 mb-4">
+                  Máximo de {perOrderLimit.toLocaleString('pt-BR')} cotas por pedido.
+                </p>
+              )}
 
               <div className="bg-gray-50 border border-gray-100 rounded-xl p-4 text-center mb-6">
                 <p className="text-gray-500">Total a pagar</p>

@@ -11,7 +11,7 @@ import { AppView, AuthMode, Raffle, SiteSettings, User } from './types';
 import { apiRequest, SESSION_EXPIRED_EVENT } from './services/api';
 
 // Sessão salva no navegador para não deslogar ao recarregar a página.
-// Só guarda nome/e-mail e o token; o token expira sozinho (padrão 7 dias).
+// Só guarda nome/e-mail e o token; o token expira sozinho (padrão 2 dias).
 const SESSION_KEY = 'rafflehub.session';
 
 const tokenIsValid = (token: string): boolean => {
@@ -111,12 +111,14 @@ const App: React.FC = () => {
   }, [authToken, openAuth]);
 
   const handleLogout = useCallback(() => {
+    // Invalida o login no servidor também (se o token tiver vazado, deixa de valer)
+    if (authToken) apiRequest('/auth/logout', { method: 'POST', token: authToken }).catch(() => {});
     saveSession(null);
     setCurrentUser(null);
     setAuthToken(null);
     setSelectedQuotas(0);
     setCurrentView(AppView.RAFFLE);
-  }, []);
+  }, [authToken]);
 
   // O servidor recusou o login salvo (expirou ou a senha foi trocada): sai e pede login de novo
   useEffect(() => {

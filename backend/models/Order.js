@@ -31,6 +31,8 @@ const orderSchema = mongoose.Schema({
 orderSchema.index({ transactionId: 1 }, { unique: true, partialFilterExpression: { transactionId: { $type: 'string' } } });
 orderSchema.index({ status: 1, expiresAt: 1 });
 orderSchema.index({ userId: 1, raffleId: 1, status: 1 });
+// Limite de pedidos não pagos por conta na última hora (services/orderLimits.js)
+orderSchema.index({ userId: 1, createdAt: -1 });
 // No máximo UM pedido pendente por cliente em cada rifa — garantido pelo banco,
 // mesmo com dois pedidos disparados ao mesmo tempo.
 orderSchema.index(

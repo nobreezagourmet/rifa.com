@@ -14,9 +14,17 @@ const {
     getRefunds,
 } = require('../controllers/adminController');
 const { uploadSiteImage, removeSiteImage } = require('../controllers/settingsController');
+const twoFactor = require('../controllers/twoFactorController');
+const { limits } = require('../middleware/security');
 
 // Todas as rotas deste arquivo exigem login de administrador
 router.use(protect, admin);
+
+// Verificação em duas etapas do próprio admin
+router.get('/2fa', twoFactor.getStatus);
+router.post('/2fa/setup', limits.twoFactor, twoFactor.setup);
+router.post('/2fa/enable', limits.twoFactor, twoFactor.enable);
+router.post('/2fa/disable', limits.twoFactor, twoFactor.disable);
 
 router.get('/stats', getStats);
 router.get('/refunds', getRefunds);

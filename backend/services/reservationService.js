@@ -5,7 +5,7 @@ const Quota = require('../models/Quota');
 // Tempo que o cliente tem para pagar o PIX. Depois disso as cotas voltam a
 // ficar disponíveis. Sem isso, qualquer pessoa (ou robô) podia reservar todas
 // as cotas de uma rifa sem pagar e travá-la para sempre.
-const RESERVATION_MINUTES = Math.max(5, parseInt(process.env.RESERVATION_MINUTES, 10) || 30);
+const RESERVATION_MINUTES = Math.max(5, parseInt(process.env.RESERVATION_MINUTES, 10) || 15);
 const reservationMs = () => RESERVATION_MINUTES * 60 * 1000;
 
 // Devolve ao estoque as cotas reservadas de um pedido (somente as que ainda

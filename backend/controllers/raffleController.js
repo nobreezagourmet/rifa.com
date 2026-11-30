@@ -6,6 +6,7 @@ const User = require('../models/User');
 const Order = require('../models/Order');
 const { deleteImage } = require('../middleware/uploadMiddleware');
 const { toPublicUrl } = require('../utils/publicUrl');
+const { maxPerOrder } = require('../services/orderLimits');
 
 const DEFAULT_PACKAGES = [10, 50, 100, 500];
 
@@ -82,6 +83,7 @@ const formatRaffle = (raffle, req, { includePrivate = false, counts, winner } = 
         progressPercentage: totalQuotas > 0 ? Math.round((soldQuotas / totalQuotas) * 100) : 0,
         imageUrl: toPublicUrl(req, raffle.imageUrl),
         quickSelectPackages: packages,
+        maxPerOrder: maxPerOrder(totalQuotas),
         status: raffle.status,
         isActive: raffle.isActive,
         totalParticipants: raffle.totalParticipants || 0,

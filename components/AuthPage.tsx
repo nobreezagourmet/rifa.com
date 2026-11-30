@@ -1,9 +1,10 @@
-import React, { useState, FormEvent } from 'react';
+import React, { useRef, useState, FormEvent } from 'react';
 import { AuthData, AuthMode, User } from '../types';
 import InputField from './InputField';
 import { formatPhoneNumber } from '../utils/formatters';
 import SpinnerIcon from './icons/SpinnerIcon';
 import { apiRequest, getErrorMessage } from '../services/api';
+import Turnstile, { TurnstileHandle, TURNSTILE_SITE_KEY } from './Turnstile';
 
 interface AuthPageProps {
   initialMode?: AuthMode;
@@ -23,6 +24,8 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
   const [formData, setFormData] = useState<FormData>({ name: '', email: '', phone: '', password: '' });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [captchaToken, setCaptchaToken] = useState('');
+  const captchaRef = useRef<TurnstileHandle>(null);
 
   const isLogin = mode === AuthMode.LOGIN;
 
@@ -40,6 +43,7 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
     // Contas antigas podem ter senha de 6 caracteres: o mínimo de 8 vale só para novos cadastros
     if (isLogin && !formData.password) return 'Informe sua senha';
     if (!isLogin && formData.password.length < 8) return 'A senha deve ter pelo menos 8 caracteres';
+    if (!isLogin && TURNSTILE_SITE_KEY && !captchaToken) return 'Confirme que você não é um robô';
     return '';
   };
 
@@ -58,7 +62,7 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
           method: 'POST',
           body: isLogin
             ? { email: formData.email, password: formData.password }
-            : { name: formData.name, email: formData.email, phone: formData.phone, password: formData.password },
+            : { name: formData.name, email: formData.email, phone: formData.phone, password: formData.password, captchaToken },
         }
       );
 
@@ -67,6 +71,8 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
       onAuthSuccess(user, token);
     } catch (err) {
       setError(getErrorMessage(err));
+      // O token do CAPTCHA vale uma vez só: gera outro para a próxima tentativa
+      if (!isLogin) captchaRef.current?.reset();
     } finally {
       setIsLoading(false);
     }
@@ -81,6 +87,7 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
   const toggleMode = () => {
     setMode(isLogin ? AuthMode.REGISTER : AuthMode.LOGIN);
     setError('');
+    setCaptchaToken('');
   };
 
   return (
@@ -135,10 +142,20 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
             label={isLogin ? 'Senha' : 'Senha (mínimo 8 caracteres)'}
             type="password"
             autoComplete={isLogin ? 'current-password' : 'new-password'}
+            maxLength={isLogin ? 128 : 72}
             value={formData.password}
             onChange={(e) => handleInputChange('password', e.target.value)}
             required
           />
+
+          {!isLogin && (
+            <Turnstile
+              ref={captchaRef}
+              action="register"
+              onToken={setCaptchaToken}
+              onLoadError={() => setError('Não foi possível carregar a verificação anti-robô. Recarregue a página.')}
+            />
+          )}
 
           {error && (
             <div role="alert" className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl">

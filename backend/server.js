@@ -17,6 +17,7 @@ const customerRoutes = require('./routes/customerRoutes');
 const { getSiteSettings } = require('./controllers/settingsController');
 const { securityHeaders, adminCsp, limits } = require('./middleware/security');
 const { startReservationJanitor } = require('./services/reservationService');
+const { audit } = require('./utils/audit');
 
 for (const name of ['MONGO_URI', 'JWT_SECRET']) {
     if (!process.env[name]) {
@@ -41,35 +42,82 @@ for (const [name, min] of weakSecrets) {
 }
 
 const isProduction = process.env.NODE_ENV === 'production';
+// CAPTCHA do cadastro: em produção é obrigatório (esquecer a chave deixaria robôs
+// criarem contas em massa sem ninguém perceber). Desligar exige ALLOW_NO_CAPTCHA=true.
+if (!process.env.TURNSTILE_SECRET_KEY) {
+    const msg = 'TURNSTILE_SECRET_KEY não definida: cadastro SEM CAPTCHA (robôs podem criar contas em massa).';
+    if (isProduction && process.env.ALLOW_NO_CAPTCHA !== 'true') {
+        console.error(`❌ FATAL: ${msg} Configure a chave (DEPLOY.md, passo 3.5) ou, por sua conta e risco, ALLOW_NO_CAPTCHA=true.`);
+        process.exit(1);
+    }
+    console.warn(`⚠️  ${msg}`);
+}
+// As credenciais do gateway vão nessa conexão: em produção, só https
+if (isProduction && process.env.XFLOW_API_URL && !/^https:\/\//i.test(process.env.XFLOW_API_URL)) {
+    console.error('❌ FATAL: XFLOW_API_URL precisa começar com https:// (as credenciais do gateway iriam sem criptografia)');
+    process.exit(1);
+}
 const app = express();
 
 // O Render (e a maioria dos hosts) fica atrás de um proxy: necessário para
 // req.protocol === 'https' e para montar URLs públicas corretas.
 // Quantos proxies confiáveis existem na frente do servidor (Render = 1).
 // Errar este valor deixa um atacante falsificar o IP e driblar os limites de tentativas.
-app.set('trust proxy', /^d+$/.test(process.env.TRUST_PROXY || '') ? Number(process.env.TRUST_PROXY) : 1);
+app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY || '') ? Number(process.env.TRUST_PROXY) : 1);
 // Query string "simples": ?a[b]=1 não vira objeto (bloqueia injeção de operadores via URL)
 app.set('query parser', 'simple');
 app.disable('x-powered-by');
 app.use(securityHeaders);
 
 // ---------- CORS ----------
-const DEFAULT_ORIGINS = [
-    'http://localhost:3000',
-    'http://localhost:5000',
-    'http://127.0.0.1:3000',
-    'http://127.0.0.1:5000',
-    'https://ddevs-86w2.onrender.com',
-    'https://dark-fawn-phi.vercel.app',
-    'https://ddevss.vercel.app',
-    'https://devsss-five.vercel.app',
-];
-const allowedOrigins = new Set(
-    (process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',') : DEFAULT_ORIGINS)
-        .map((o) => o.trim().replace(/\/+$/, ''))
-        .filter(Boolean)
-);
-if (process.env.PUBLIC_URL) allowedOrigins.add(process.env.PUBLIC_URL.replace(/\/+$/, ''));
+// Não existe lista fixa no código: endereços antigos esquecidos aqui viram
+// porta de entrada quando o domínio é apagado e outra pessoa o registra.
+// Produção: CORS_ORIGINS é obrigatório. Desenvolvimento: só localhost.
+const DEV_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:5000', 'http://127.0.0.1:5000'];
+
+// Aceita só uma origem exata ("https://site.com"): sem caminho, sem curinga.
+// Em produção, só https e nunca localhost.
+const parseOrigin = (raw, name) => {
+    const value = String(raw).trim().replace(/\/+$/, '');
+    let url;
+    try {
+        url = new URL(value);
+    } catch {
+        return { error: `${name}: "${value}" não é um endereço válido (ex.: https://meusite.netlify.app)` };
+    }
+    // Curinga (*.vercel.app) liberaria sites de qualquer pessoa: não existe aqui
+    if (value.includes('*') || !/^[a-z0-9.-]+$|^\[[0-9a-f:.]+\]$/i.test(url.hostname)) {
+        return { error: `${name}: "${value}" não é permitido (curinga * ou domínio inválido); liste cada site completo` };
+    }
+    if (url.origin !== value) {
+        return { error: `${name}: "${value}" deve ser só o endereço do site, sem caminho (ex.: ${url.origin})` };
+    }
+    if (isProduction && (url.protocol !== 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
+        return { error: `${name}: "${value}" não é permitido em produção (use https:// e o domínio público)` };
+    }
+    return { origin: url.origin };
+};
+
+const corsErrors = [];
+// PUBLIC_URL monta o link das imagens. Sem ele, o link viria do cabeçalho Host
+// da requisição, que qualquer um pode falsificar (ex.: imagem apontando para outro site).
+if (isProduction && !process.env.PUBLIC_URL) {
+    corsErrors.push('PUBLIC_URL não definido: informe o endereço deste backend (ex.: https://meu-backend.onrender.com)');
+}
+const configuredOrigins = (process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean);
+if (isProduction && !configuredOrigins.length) {
+    corsErrors.push('CORS_ORIGINS não definido: informe o endereço do site (ex.: https://meusite.netlify.app)');
+}
+const allowedOrigins = new Set(configuredOrigins.length || isProduction ? [] : DEV_ORIGINS);
+for (const [name, raw] of [...configuredOrigins.map((o) => ['CORS_ORIGINS', o]), ...(process.env.PUBLIC_URL ? [['PUBLIC_URL', process.env.PUBLIC_URL]] : [])]) {
+    const { origin, error } = parseOrigin(raw, name);
+    if (error) corsErrors.push(error); else allowedOrigins.add(origin);
+}
+if (corsErrors.length) {
+    for (const error of corsErrors) console.error(`❌ ${isProduction ? 'FATAL: ' : ''}${error}`);
+    if (isProduction) process.exit(1);
+}
+console.log(`🌐 Sites autorizados (CORS): ${[...allowedOrigins].join(', ') || 'nenhum'}`);
 
 app.use(cors({
     // Requisições sem Origin (curl, webhooks, mesmo domínio) são permitidas.
@@ -112,7 +160,7 @@ app.use(['/api/admin', '/api/raffles'], (req, res, next) => {
     if (req.method !== 'GET') {
         res.on('finish', () => {
             if (req.user && req.user.isAdmin) {
-                console.log(`[auditoria] ${req.user.email} ${req.method} ${req.originalUrl.split('?')[0]} → ${res.statusCode} (${req.ip})`);
+                audit(`${req.method} ${req.originalUrl.split('?')[0]}`, { user: req.user, req, status: res.statusCode });
             }
         });
     }
@@ -172,7 +220,8 @@ app.use((err, req, res, next) => {
     }
 
     if (status >= 500) {
-        console.error(`💥 ${req.method} ${req.originalUrl}:`, err);
+        // Só o caminho: a query string pode ter dados pessoais (ex.: busca por e-mail)
+        console.error(`💥 ${req.method} ${req.originalUrl.split('?')[0]}:`, err);
         if (isProduction && !err.status) message = 'Erro interno do servidor';
     }
 

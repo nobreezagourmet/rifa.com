@@ -6,10 +6,8 @@ const Raffle = require('../models/Raffle');
 const User = require('../models/User');
 const Order = require('../models/Order');
 const xflowService = require('../services/xflowService');
-const { reservationMs, closeOrder, RESERVATION_MINUTES } = require('../services/reservationService');
-
-// Máximo de cotas num único pedido (protege contra um pedido gigante travar a rifa)
-const MAX_QUOTAS_PER_ORDER = Math.max(1, parseInt(process.env.MAX_QUOTAS_PER_ORDER, 10) || 10000);
+const { reservationMs, closeOrder, releaseOrderQuotas, RESERVATION_MINUTES } = require('../services/reservationService');
+const { assertCanOrder, MAX_QUOTAS_PER_ORDER } = require('../services/orderLimits');
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
@@ -54,6 +52,15 @@ const createOrder = asyncHandler(async (req, res) => {
         throw new Error('Rifa não encontrada ou não está disponível para compra');
     }
 
+    // Limites por pedido e por conta (contra robôs que reservam e não pagam)
+    try {
+        await assertCanOrder({ userId, raffle, quantity });
+    } catch (error) {
+        if (error.status === 429) console.warn(`[pedido] limite atingido: usuário ${userId}, rifa ${raffle._id}, ${quantity} cota(s)`);
+        res.status(error.status || 500);
+        throw error;
+    }
+
     // Um pedido em aberto por cliente em cada rifa: ao pedir de novo, o PIX
     // anterior (não pago) é cancelado e suas cotas voltam ao estoque.
     const previous = await Order.find({ userId, raffleId: raffle._id, status: 'pending' }).select('_id');
@@ -67,86 +74,93 @@ const createOrder = asyncHandler(async (req, res) => {
     const orderId = new mongoose.Types.ObjectId();
     const expiresAt = new Date(Date.now() + reservationMs());
 
-    const session = await mongoose.startSession();
-    session.startTransaction();
+    // ---------- Etapa 1: reserva (só banco, transação curta) ----------
+    // Com muita gente comprando ao mesmo tempo, o MongoDB recusa na hora uma das
+    // compras que disputam a mesma cota (WriteConflict). Como esta etapa não
+    // fala com o gateway, é seguro repetir: o cliente não vê erro à toa.
+    let numbers;
+    for (let attempt = 1; ; attempt += 1) {
+        const session = await mongoose.startSession();
+        try {
+            session.startTransaction();
 
-    try {
-        // Sorteia os números entre os disponíveis (nunca em sequência)
-        const availableQuotas = await Quota.aggregate([
-            { $match: { raffleId: raffle._id, status: 'available' } },
-            { $sample: { size: quantity } },
-            { $project: { _id: 1, number: 1 } },
-        ]).session(session);
+            // Sorteia os números entre os disponíveis (nunca em sequência)
+            const availableQuotas = await Quota.aggregate([
+                { $match: { raffleId: raffle._id, status: 'available' } },
+                { $sample: { size: quantity } },
+                { $project: { _id: 1, number: 1 } },
+            ]).session(session);
 
-        if (availableQuotas.length < quantity) {
-            throw httpError(409, `Restam apenas ${availableQuotas.length} cotas disponíveis`);
+            if (availableQuotas.length < quantity) {
+                throw httpError(409, `Restam apenas ${availableQuotas.length} cotas disponíveis`);
+            }
+
+            const result = await Quota.updateMany(
+                { _id: { $in: availableQuotas.map((q) => q._id) }, status: 'available' },
+                { $set: { status: 'reserved', reservationTimestamp: new Date(), ownerId: userId } },
+                { session }
+            );
+            if (result.modifiedCount !== quantity) {
+                throw Object.assign(new Error('cotas mudaram durante a reserva'), { retry: true });
+            }
+
+            numbers = availableQuotas.map((q) => q.number).sort();
+            // transactionId fica vazio até o gateway responder (etapa 2)
+            await Order.create([{
+                _id: orderId, userId, raffleId: raffle._id, quantity, unitPrice, amount,
+                numbers, status: 'pending', transactionId: null, expiresAt,
+            }], { session });
+
+            await session.commitTransaction();
+            break;
+        } catch (error) {
+            if (session.inTransaction()) await session.abortTransaction().catch(() => {});
+
+            const transient = error.retry || error.code === 112
+                || (typeof error.hasErrorLabel === 'function' && error.hasErrorLabel('TransientTransactionError'));
+            if (transient && attempt < 5) {
+                await new Promise((r) => setTimeout(r, 15 * attempt + Math.random() * 40));
+                continue;
+            }
+            if (transient) {
+                res.status(409);
+                throw new Error('Muitas pessoas comprando ao mesmo tempo. Tente novamente em alguns segundos.');
+            }
+            if (error.code === 11000) {
+                res.status(409);
+                throw new Error('Você já tem um pedido sendo gerado para esta rifa. Aguarde alguns segundos.');
+            }
+            res.status(error.status || 500);
+            throw error;
+        } finally {
+            await session.endSession();
         }
-
-        const now = new Date();
-        const result = await Quota.updateMany(
-            { _id: { $in: availableQuotas.map((q) => q._id) }, status: 'available' },
-            { $set: { status: 'reserved', reservationTimestamp: now, ownerId: userId } },
-            { session }
-        );
-
-        if (result.modifiedCount !== quantity) {
-            throw httpError(409, 'As cotas acabaram de ser reservadas por outra pessoa. Tente novamente.');
-        }
-
-        const numbers = availableQuotas.map((q) => q.number).sort();
-        const description = `Rifa: ${raffle.title} - ${quantity} cota(s)`;
-
-        // Se o gateway falhar, a exceção aborta a transação e as cotas
-        // voltam a ficar disponíveis (não existe PIX "falso").
-        const pix = await xflowService.generatePixPayment(amount, orderId.toString(), description);
-
-        await Order.create([{
-            _id: orderId,
-            userId,
-            raffleId: raffle._id,
-            quantity,
-            unitPrice,
-            amount,
-            numbers,
-            status: 'pending',
-            transactionId: String(pix.transactionId),
-            expiresAt,
-        }], { session });
-
-        await session.commitTransaction();
-
-        res.status(200).json({
-            success: true,
-            orderId: orderId.toString(),
-            pixQRCode: pix.pixQRCode,
-            pixCopyPaste: pix.pixCopyPaste,
-            transactionId: pix.transactionId,
-            reservedQuotaNumbers: numbers,
-            totalAmount: amount,
-            expiresAt,
-            reservationMinutes: RESERVATION_MINUTES,
-        });
-    } catch (error) {
-        if (session.inTransaction()) await session.abortTransaction();
-
-        // Duas compras disputando as mesmas cotas: o MongoDB aborta uma delas
-        // com WriteConflict. Nada foi reservado em dobro; basta tentar de novo.
-        const isWriteConflict = error.code === 112
-            || (typeof error.hasErrorLabel === 'function' && error.hasErrorLabel('TransientTransactionError'));
-        if (isWriteConflict) {
-            res.status(409);
-            throw new Error('As cotas acabaram de ser reservadas por outra pessoa. Tente novamente.');
-        }
-        if (error.code === 11000) {
-            res.status(409);
-            throw new Error('Você já tem um pedido sendo gerado para esta rifa. Aguarde alguns segundos.');
-        }
-
-        res.status(error.status || 500);
-        throw error;
-    } finally {
-        await session.endSession();
     }
+
+    // ---------- Etapa 2: PIX (gateway chamado UMA única vez) ----------
+    let pix;
+    try {
+        pix = await xflowService.generatePixPayment(amount, orderId.toString(), `Rifa: ${raffle.title} - ${quantity} cota(s)`);
+    } catch (error) {
+        // Sem PIX não existe pedido: as cotas voltam ao estoque na hora
+        await closeOrder(orderId, 'cancelled').catch(() => {});
+        res.status(error.status || 502);
+        throw error;
+    }
+
+    await Order.updateOne({ _id: orderId, status: 'pending' }, { $set: { transactionId: String(pix.transactionId) } });
+
+    res.status(200).json({
+        success: true,
+        orderId: orderId.toString(),
+        pixQRCode: pix.pixQRCode,
+        pixCopyPaste: pix.pixCopyPaste,
+        transactionId: pix.transactionId,
+        reservedQuotaNumbers: numbers,
+        totalAmount: amount,
+        expiresAt,
+        reservationMinutes: RESERVATION_MINUTES,
+    });
 });
 
 const PAID_STATUSES = new Set(['approved', 'paid', 'completed', 'confirmed', 'succeeded']);
@@ -155,6 +169,8 @@ const FAILED_STATUSES = new Set(['cancelled', 'canceled', 'refused', 'failed', '
 // Entrega as cotas de um pedido pago (idempotente e atômico).
 // Se a reserva já tinha expirado, tenta os mesmos números; se algum foi
 // vendido a outra pessoa, sorteia substitutos entre os disponíveis.
+// Rifa já sorteada (ou excluída): NADA é entregue — vender números depois do
+// resultado não faz sentido. O pedido fica pago com falta total (lista de reembolso).
 const deliverOrder = async (orderId, transactionId) => {
     const session = await mongoose.startSession();
     let summary = null;
@@ -169,19 +185,27 @@ const deliverOrder = async (orderId, transactionId) => {
             }
 
             const raffle = await Raffle.findById(order.raffleId).session(session);
+            const raffleOpen = Boolean(raffle) && !['completed', 'cancelled'].includes(raffle.status);
             const base = { raffleId: order.raffleId };
             const sellTo = { $set: { status: 'sold', ownerId: order.userId }, $unset: { reservationTimestamp: 1 } };
+            let delivered = 0;
 
-            // 1) Números ainda reservados para este cliente
-            const reserved = await Quota.updateMany(
-                { ...base, number: { $in: order.numbers }, status: 'reserved', ownerId: order.userId },
-                sellTo,
-                { session }
-            );
-            let delivered = reserved.modifiedCount;
+            if (!raffleOpen) {
+                // Solta qualquer reserva que ainda exista deste pedido
+                await releaseOrderQuotas(order, session);
+                console.error(`[webhook] pedido ${order._id} pago depois do sorteio/encerramento da rifa — reembolsar o cliente`);
+            } else {
+                // 1) Números ainda reservados para este cliente
+                const reserved = await Quota.updateMany(
+                    { ...base, number: { $in: order.numbers }, status: 'reserved', ownerId: order.userId },
+                    sellTo,
+                    { session }
+                );
+                delivered = reserved.modifiedCount;
+            }
 
             // 2) Reserva expirou: os mesmos números, se ainda estiverem livres
-            if (delivered < order.quantity) {
+            if (raffleOpen && delivered < order.quantity) {
                 const same = await Quota.updateMany(
                     { ...base, number: { $in: order.numbers }, status: 'available' },
                     sellTo,
@@ -193,7 +217,7 @@ const deliverOrder = async (orderId, transactionId) => {
             // 3) Alguns foram vendidos para outra pessoa: sorteia substitutos
             const replaced = [];
             const missing = order.quantity - delivered;
-            if (missing > 0 && raffle && raffle.status !== 'completed') {
+            if (missing > 0 && raffleOpen) {
                 const pool = await Quota.aggregate([
                     { $match: { raffleId: order.raffleId, status: 'available' } },
                     { $sample: { size: missing } },
@@ -250,6 +274,16 @@ const handleWebhook = asyncHandler(async (req, res) => {
         console.error('[webhook] XFLOW_WEBHOOK_SECRET não configurado');
         res.status(500);
         throw new Error('Webhook não configurado');
+    }
+
+    // Camada extra (opcional): só aceita os IPs oficiais do gateway.
+    // XFLOW_WEBHOOK_IPS=1.2.3.4,5.6.7.8 (pegar a lista na documentação da XFLOW)
+    const allowedIps = (process.env.XFLOW_WEBHOOK_IPS || '').split(',').map((ip) => ip.trim()).filter(Boolean);
+    const callerIp = String(req.ip || '').replace(/^::ffff:/, '');
+    if (allowedIps.length && !allowedIps.includes(callerIp)) {
+        console.warn(`[webhook] IP não autorizado: ${callerIp}`);
+        res.status(403);
+        throw new Error('Origem do webhook não autorizada');
     }
 
     const signature = req.headers['x-xflow-signature'];

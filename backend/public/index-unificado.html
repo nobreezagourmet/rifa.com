@@ -76,6 +76,10 @@
                         <label for="password" class="block text-gray-700 text-sm font-medium mb-2">Senha</label>
                         <input type="password" id="password" required autocomplete="current-password" class="field py-3">
                     </div>
+                    <div id="codeField" class="hidden">
+                        <label for="loginCode" class="block text-gray-700 text-sm font-medium mb-2">Código de 6 dígitos do aplicativo autenticador</label>
+                        <input type="text" id="loginCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" class="field py-3 text-center text-2xl tracking-widest font-mono">
+                    </div>
                     <button type="submit" id="loginBtn" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-lg transition-colors">
                         <i class="fas fa-sign-in-alt mr-2"></i>Entrar
                     </button>
@@ -86,6 +90,16 @@
 
         <!-- Dashboard -->
         <div id="dashboardSection" class="hidden space-y-8">
+            <!-- Segurança da conta: verificação em duas etapas (2FA) -->
+            <section id="securitySection" class="glass rounded-2xl shadow-xl p-8">
+                <div id="twoFactorRequired" class="hidden mb-6 p-4 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                    <strong><i class="fas fa-shield-alt mr-2"></i>Obrigatório:</strong> ative a verificação em duas etapas para liberar o painel.
+                </div>
+                <h2 class="text-xl font-bold text-gray-900 mb-2"><i class="fas fa-shield-alt text-emerald-600 mr-2"></i>Segurança da conta</h2>
+                <p class="text-gray-500 text-sm mb-6">Com a verificação em duas etapas, além da senha é preciso um código que muda a cada 30 segundos no seu celular (Google Authenticator, Microsoft Authenticator ou Authy). Mesmo que alguém descubra sua senha, não consegue entrar.</p>
+                <div id="twoFactorBox"></div>
+                <div id="twoFactorStatus" class="mt-4"></div>
+            </section>
             <!-- Reembolsos pendentes (só aparece quando houver) -->
             <section id="refundsSection" class="hidden rounded-2xl p-6 bg-red-50 border border-red-200">
                 <h2 class="text-lg font-bold text-red-800 mb-1"><i class="fas fa-exclamation-triangle mr-2"></i>Pagamentos que precisam de reembolso</h2>
@@ -296,6 +310,7 @@
         </div>
     </div>
 
+    <script src="/vendor/qrcode.min.js"></script>
     <script src="/admin.js"></script>
 </body>
 </html>

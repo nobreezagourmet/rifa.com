@@ -5,6 +5,10 @@ const { randomUUID } = require('crypto');
 
 const generateUUID = () => randomUUID();
 
+// Custo do bcrypt: cada +1 dobra o tempo para "quebrar" uma senha se o banco vazar.
+// 12 = ~4x mais lento para o atacante que o antigo 10 (e ~0,3 s por login).
+const BCRYPT_ROUNDS = 12;
+
 const userSchema = mongoose.Schema({
     leadId: {
         type: String,
@@ -36,10 +40,13 @@ const userSchema = mongoose.Schema({
         required: true,
         trim: true,
     },
+    // Hash da senha: nunca sai do banco, a não ser quando pedido explicitamente
+    // com .select('+password') (login e ações que conferem a senha).
     password: {
         type: String,
         required: true,
         minlength: 6,
+        select: false,
     },
     isAdmin: {
         type: Boolean,
@@ -93,6 +100,34 @@ const userSchema = mongoose.Schema({
     passwordChangedAt: {
         type: Date,
         default: null
+    },
+    // "Sair" no painel: todos os tokens emitidos antes desta data deixam de valer
+    tokensValidAfter: {
+        type: Date,
+        default: null
+    },
+    // Verificação em duas etapas (admins). O segredo fica criptografado e nunca
+    // sai do banco em consultas comuns (select: false).
+    totpEnabled: {
+        type: Boolean,
+        default: false
+    },
+    totpSecret: {
+        type: String,
+        default: null,
+        select: false
+    },
+    // Segredo gerado mas ainda não confirmado com um código
+    totpPendingSecret: {
+        type: String,
+        default: null,
+        select: false
+    },
+    // Último passo de 30 s aceito: impede reutilizar o mesmo código
+    totpLastStep: {
+        type: Number,
+        default: -1,
+        select: false
     }
 }, {
     timestamps: true,
@@ -148,6 +183,7 @@ userSchema.methods.addRaffleParticipation = function(raffleId, quotasPurchased, 
 };
 
 userSchema.methods.matchPassword = async function (enteredPassword) {
+    if (!this.password) throw new Error('Senha não carregada: use .select(\'+password\') na consulta');
     return await bcrypt.compare(enteredPassword, this.password);
 };
 
@@ -159,11 +195,21 @@ userSchema.pre('save', async function () {
         return;
     }
 
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(BCRYPT_ROUNDS);
     this.password = await bcrypt.hash(this.password, salt);
-    // 1 s de folga: o token emitido logo após a troca continua válido
-    if (!this.isNew) this.passwordChangedAt = new Date(Date.now() - 1000);
+    // 1 s de folga: o token emitido logo após a troca continua válido.
+    // Na atualização automática do hash (mesma senha) os logins não caem.
+    if (!this.isNew && !this.$locals.rehashOnly) this.passwordChangedAt = new Date(Date.now() - 1000);
 });
+
+// Hash antigo (custo menor) → recalcula com o custo atual no próximo login certo
+userSchema.methods.needsRehash = function () {
+    try {
+        return bcrypt.getRounds(this.password) < BCRYPT_ROUNDS;
+    } catch {
+        return false;
+    }
+};
 
 const User = mongoose.model('User', userSchema);
 

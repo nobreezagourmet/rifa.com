@@ -41,10 +41,16 @@ async function api(path, { method = 'GET', body, isForm = false } = {}) {
     try { data = await res.json(); } catch { /* resposta sem JSON */ }
 
     if (res.status === 401 && authToken) {
-        logout('Sua sessão expirou. Faça login novamente.');
+        logout('Sua sessão expirou. Faça login novamente.', { skipServer: true });
+    }
+    // 2FA obrigatório e ainda não ativado: o painel mostra só a configuração
+    if (res.status === 403 && data && data.needs2faSetup) {
+        setLocked(true);
     }
     if (!res.ok || !data || data.success === false) {
-        throw new Error((data && data.message) || `Erro ${res.status}`);
+        const error = new Error((data && data.message) || `Erro ${res.status}`);
+        error.data = data;
+        throw error;
     }
     return data;
 }
@@ -79,23 +85,73 @@ async function copyText(text) {
 }
 
 // ---------- Sessão ----------
+// A sessão fica no sessionStorage: fechar a aba/navegador já desloga o painel.
+const SESSION = window.sessionStorage;
+const IDLE_LIMIT_MS = 15 * 60 * 1000; // sai sozinho após 15 min sem uso
+let idleTimer = null;
+
+function resetIdleTimer() {
+    if (!authToken) return;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => logout('Sessão encerrada por 15 minutos sem uso.'), IDLE_LIMIT_MS);
+}
+['click', 'keydown', 'mousemove', 'scroll', 'touchstart'].forEach((evt) => {
+    document.addEventListener(evt, resetIdleTimer, { passive: true });
+});
+
+// Com o 2FA obrigatório ainda não ativado, esconde tudo menos a seção de segurança
+let locked = false;
+function setLocked(value) {
+    if (value === locked) return;
+    locked = value;
+    for (const el of $('dashboardSection').children) {
+        if (el.id === 'securitySection') continue;
+        if (value) {
+            el.dataset.wasHidden = el.classList.contains('hidden') ? '1' : '';
+            el.classList.add('hidden');
+        } else {
+            el.classList.toggle('hidden', el.dataset.wasHidden === '1');
+        }
+    }
+    $('twoFactorRequired').classList.toggle('hidden', !value);
+}
+
+function saveSession() {
+    SESSION.setItem('adminToken', authToken);
+    SESSION.setItem('currentUser', JSON.stringify(currentUser));
+}
+
 function showDashboard() {
     $('loginSection').classList.add('hidden');
     $('dashboardSection').classList.remove('hidden');
     $('userBox').classList.remove('hidden');
     $('userName').textContent = currentUser.email;
-    loadAllData();
+    resetIdleTimer();
+    loadTwoFactor();
+    // Confere primeiro se o painel está liberado (2FA obrigatório); travado,
+    // não adianta disparar todas as outras consultas.
+    api('/api/admin/stats')
+        .then(() => loadAllData())
+        .catch((error) => { if (!(error.data && error.data.needs2faSetup)) loadAllData(); });
 }
 
-function logout(message) {
+function logout(message, { skipServer = false } = {}) {
+    // Invalida o token no servidor: mesmo que alguém o tenha copiado, não vale mais
+    if (authToken && !skipServer) {
+        fetch(`${API}/api/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } }).catch(() => {});
+    }
+    clearTimeout(idleTimer);
     authToken = null;
     currentUser = null;
-    localStorage.removeItem('adminToken');
+    SESSION.removeItem('adminToken');
+    SESSION.removeItem('currentUser');
+    localStorage.removeItem('adminToken'); // versões antigas guardavam aqui
     localStorage.removeItem('currentUser');
     $('dashboardSection').classList.add('hidden');
     $('userBox').classList.add('hidden');
     $('loginSection').classList.remove('hidden');
     $('loginForm').reset();
+    $('codeField').classList.add('hidden');
     $('loginStatus').innerHTML = '';
     if (message) showStatus('loginStatus', message, 'error');
 }
@@ -109,20 +165,126 @@ $('loginForm').addEventListener('submit', async (e) => {
     showStatus('loginStatus', 'Autenticando...', 'info');
 
     try {
-        const { data } = await api('/api/auth/login', {
-            method: 'POST',
-            body: { email: $('email').value, password: $('password').value },
-        });
+        const body = { email: $('email').value, password: $('password').value };
+        if (!$('codeField').classList.contains('hidden')) body.code = $('loginCode').value.trim();
+        const { data } = await api('/api/auth/login', { method: 'POST', body });
         if (!data.isAdmin) throw new Error('Este usuário não é administrador');
 
         authToken = data.token;
-        currentUser = { _id: data._id, name: data.name, email: data.email, isAdmin: data.isAdmin };
-        localStorage.setItem('adminToken', authToken);
-        localStorage.setItem('currentUser', JSON.stringify(currentUser));
+        currentUser = { _id: data._id, name: data.name, email: data.email, isAdmin: data.isAdmin, totpEnabled: data.totpEnabled };
+        saveSession();
         $('loginStatus').innerHTML = '';
+        $('loginCode').value = '';
         showDashboard();
     } catch (error) {
-        showStatus('loginStatus', error.message, 'error');
+        if (error.data && error.data.needs2fa) {
+            // Senha certa: agora pede o código do celular
+            $('codeField').classList.remove('hidden');
+            $('loginCode').value = '';
+            $('loginCode').focus();
+            showStatus('loginStatus', error.message, body2faInfo(error));
+        } else if (error.data && error.data.locked) {
+            // Conta bloqueada (talvez por um estranho errando a senha): com 2FA ativo,
+            // senha + código certos na mesma tentativa ainda entram
+            $('codeField').classList.remove('hidden');
+            $('loginCode').focus();
+            showStatus('loginStatus', `${error.message} Se a sua conta tem verificação em duas etapas, digite a senha E o código do autenticador para entrar mesmo assim.`, 'error');
+        } else {
+            showStatus('loginStatus', error.message, 'error');
+        }
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+// 1º pedido do código = informação; código errado = erro
+const body2faInfo = (error) => (/inválido/i.test(error.message) ? 'error' : 'info');
+
+// ---------- Verificação em duas etapas ----------
+async function loadTwoFactor() {
+    try {
+        const { data } = await api('/api/admin/2fa');
+        currentUser.totpEnabled = data.enabled;
+        renderTwoFactor();
+    } catch (error) {
+        showStatus('twoFactorStatus', error.message, 'error');
+    }
+}
+
+function renderTwoFactor(setupData) {
+    const box = $('twoFactorBox');
+    if (currentUser.totpEnabled) {
+        box.innerHTML = `
+            <p class="text-emerald-700 font-semibold mb-4"><i class="fas fa-check-circle mr-2"></i>Verificação em duas etapas ATIVA</p>
+            <details class="text-sm">
+                <summary class="cursor-pointer text-gray-600">Desativar (não recomendado)</summary>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-2 mt-3">
+                    <input type="password" id="tfDisablePassword" class="field" placeholder="Sua senha" autocomplete="current-password">
+                    <input type="text" id="tfDisableCode" class="field font-mono" placeholder="Código de 6 dígitos" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+                    <button type="button" data-action="tf-disable" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg">Desativar</button>
+                </div>
+            </details>`;
+        return;
+    }
+    if (setupData) {
+        box.innerHTML = `
+            <ol class="list-decimal list-inside text-sm text-gray-700 space-y-1 mb-4">
+                <li>Abra o aplicativo autenticador no celular e escaneie o QR Code.</li>
+                <li>Digite abaixo o código de 6 dígitos que aparecer.</li>
+            </ol>
+            <div class="flex flex-wrap gap-6 items-center">
+                <img id="tfQr" alt="QR Code da verificação em duas etapas" class="w-48 h-48 border border-gray-200 rounded-lg p-2 bg-white">
+                <div class="space-y-3 flex-1 min-w-[220px]">
+                    <p class="text-xs text-gray-500">Não consegue escanear? Digite esta chave no app:</p>
+                    <p class="font-mono text-sm break-all bg-gray-50 border border-gray-200 rounded p-2">${escapeHtml(setupData.secret.replace(/(.{4})/g, '$1 ').trim())}</p>
+                    <div class="flex gap-2">
+                        <input type="text" id="tfEnableCode" class="field font-mono text-center text-xl tracking-widest" placeholder="000000" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+                        <button type="button" data-action="tf-enable" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg whitespace-nowrap">Ativar</button>
+                    </div>
+                </div>
+            </div>`;
+        window.QRCode.toDataURL(setupData.otpauthUrl, { width: 192, margin: 1 })
+            .then((url) => { $('tfQr').src = url; })
+            .catch(() => showStatus('twoFactorStatus', 'Não foi possível gerar o QR Code: use a chave escrita.', 'error'));
+        $('tfEnableCode').focus();
+        return;
+    }
+    box.innerHTML = `
+        <p class="text-amber-700 font-semibold mb-4"><i class="fas fa-exclamation-triangle mr-2"></i>Verificação em duas etapas DESATIVADA</p>
+        <div class="flex flex-wrap gap-2">
+            <input type="password" id="tfSetupPassword" class="field flex-1 min-w-[220px]" placeholder="Confirme sua senha" autocomplete="current-password">
+            <button type="button" data-action="tf-setup" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg"><i class="fas fa-qrcode mr-2"></i>Configurar</button>
+        </div>`;
+}
+
+$('twoFactorBox').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    btn.disabled = true;
+    try {
+        if (btn.dataset.action === 'tf-setup') {
+            const { data } = await api('/api/admin/2fa/setup', { method: 'POST', body: { password: $('tfSetupPassword').value } });
+            $('twoFactorStatus').innerHTML = '';
+            renderTwoFactor(data);
+        } else if (btn.dataset.action === 'tf-enable') {
+            const res = await api('/api/admin/2fa/enable', { method: 'POST', body: { code: $('tfEnableCode').value.trim() } });
+            authToken = res.data.token; // as outras sessões foram encerradas; esta continua
+            currentUser.totpEnabled = true;
+            saveSession();
+            renderTwoFactor();
+            setLocked(false);
+            showStatus('twoFactorStatus', res.message, 'success');
+            loadAllData();
+        } else if (btn.dataset.action === 'tf-disable') {
+            if (!confirm('Desativar a verificação em duas etapas deixa a conta protegida só pela senha. Continuar?')) return;
+            const res = await api('/api/admin/2fa/disable', { method: 'POST', body: { password: $('tfDisablePassword').value, code: $('tfDisableCode').value.trim() } });
+            currentUser.totpEnabled = false;
+            saveSession();
+            renderTwoFactor();
+            showStatus('twoFactorStatus', res.message, 'info');
+        }
+    } catch (error) {
+        showStatus('twoFactorStatus', error.message, 'error');
     } finally {
         btn.disabled = false;
     }
@@ -736,8 +898,11 @@ $('exportLeadsBtn').addEventListener('click', async () => {
 
 // ---------- Restaurar sessão ----------
 (function init() {
-    const savedToken = localStorage.getItem('adminToken');
-    const savedUser = localStorage.getItem('currentUser');
+    // Sessões antigas guardadas no localStorage (sobreviviam a fechar o navegador) são descartadas
+    localStorage.removeItem('adminToken');
+    localStorage.removeItem('currentUser');
+    const savedToken = SESSION.getItem('adminToken');
+    const savedUser = SESSION.getItem('currentUser');
     if (!savedToken || !savedUser) return;
     try {
         currentUser = JSON.parse(savedUser);

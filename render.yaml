@@ -29,13 +29,19 @@ services:
       - key: TRUST_PROXY
         value: "1"
       - key: JWT_EXPIRES_IN
-        value: 7d
+        value: 2d
       - key: ADMIN_JWT_EXPIRES_IN
         value: 12h
       - key: RESERVATION_MINUTES
-        value: "30"
+        value: "15"
+      - key: MAX_ORDER_PERCENT
+        value: "20"
       - key: MAX_QUOTAS_PER_ORDER
-        value: "10000"
+        value: "5000"
+      - key: MAX_UNPAID_ORDERS_PER_HOUR
+        value: "5"
+      - key: TURNSTILE_SECRET_KEY
+        sync: false          # CAPTCHA do cadastro (Cloudflare Turnstile → Secret Key)
       - key: XFLOW_API_URL
         sync: false
       - key: XFLOW_CLIENT_ID
