@@ -1,7 +1,7 @@
 import React, { useRef, useState, FormEvent } from 'react';
 import { AuthData, AuthMode, User } from '../types';
 import InputField from './InputField';
-import { formatPhoneNumber } from '../utils/formatters';
+import { formatPhoneNumber, formatCpf, isValidCpf } from '../utils/formatters';
 import SpinnerIcon from './icons/SpinnerIcon';
 import { apiRequest, ApiError, getErrorMessage } from '../services/api';
 import Turnstile, { TurnstileHandle, TURNSTILE_SITE_KEY } from './Turnstile';
@@ -16,12 +16,13 @@ interface FormData {
   name: string;
   email: string;
   phone: string;
+  cpf: string;
   password: string;
 }
 
 const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, onBack, onAuthSuccess }) => {
   const [mode, setMode] = useState<AuthMode>(initialMode);
-  const [formData, setFormData] = useState<FormData>({ name: '', email: '', phone: '', password: '' });
+  const [formData, setFormData] = useState<FormData>({ name: '', email: '', phone: '', cpf: '', password: '' });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [captchaToken, setCaptchaToken] = useState('');
@@ -42,6 +43,7 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
     if (!isLogin) {
       const digits = formData.phone.replace(/\D/g, '');
       if (digits.length < 10) return 'Informe um telefone válido com DDD';
+      if (!isValidCpf(formData.cpf)) return 'CPF inválido. Confira os números digitados.';
     }
     // Contas antigas podem ter senha de 6 caracteres: o mínimo de 8 vale só para novos cadastros
     if (isLogin && !formData.password) return 'Informe sua senha';
@@ -65,7 +67,7 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
           method: 'POST',
           body: isLogin
             ? { email: formData.email, password: formData.password, ...(needsCode && code ? { code: code.trim() } : {}) }
-            : { name: formData.name, email: formData.email, phone: formData.phone, password: formData.password, captchaToken },
+            : { name: formData.name, email: formData.email, phone: formData.phone, cpf: formData.cpf, password: formData.password, captchaToken },
         }
       );
 
@@ -142,6 +144,20 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
               value={formData.phone}
               onChange={handlePhoneChange}
               maxLength={15}
+              required
+            />
+          )}
+
+          {!isLogin && (
+            <InputField
+              id="auth-cpf"
+              label="CPF (exigido pelo banco para o PIX)"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              value={formData.cpf}
+              onChange={(e) => handleInputChange('cpf', formatCpf(e.target.value))}
+              maxLength={14}
               required
             />
           )}

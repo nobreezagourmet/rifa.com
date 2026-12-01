@@ -5,7 +5,8 @@ const axios = require('axios');
 // SOMENTE de variável de ambiente e nunca vai para o navegador.
 // A chave pública (pk_live_) é só leitura e não é usada pelo backend.
 
-const DEFAULT_API_URL = 'https://alphahub-sub.online/api/api';
+// A documentação mostra /api/api/pix, mas o endereço que funciona é /api/pix
+const DEFAULT_API_URL = 'https://alphahub-sub.online/api';
 
 const getConfig = () => {
     const apiUrl = (process.env.ALPHAHUB_API_URL || DEFAULT_API_URL).replace(/\/+$/, '');
@@ -79,4 +80,25 @@ const generatePixPayment = async ({ amount, customer, productName, productDescri
     }
 };
 
-module.exports = { generatePixPayment };
+// Consulta uma cobrança direto na AlphaHub (GET /pix/transactions/{id}).
+// Usado para confirmar o pagamento sem depender do webhook (ex.: webhook
+// perdido, ou rodando no computador, onde o webhook não chega).
+// Devolve { status: 'approved' | 'pending' | ..., amount } ou null se falhar.
+const getTransaction = async (transactionId) => {
+    const { apiUrl, secretKey } = getConfig();
+    try {
+        const response = await axios.get(`${apiUrl}/pix/transactions/${encodeURIComponent(transactionId)}`, {
+            headers: { 'X-Api-Key': secretKey },
+            timeout: 10000,
+        });
+        const data = (response.data && response.data.data) || {};
+        if (!response.data || response.data.success !== true || !data.status) return null;
+        return { status: String(data.status).toLowerCase(), amount: Number(data.amount) };
+    } catch (error) {
+        const status = error.response ? error.response.status : 'sem resposta';
+        console.warn(`[alphahub] Falha ao consultar a transação ${transactionId} (status ${status}): ${error.message}`);
+        return null;
+    }
+};
+
+module.exports = { generatePixPayment, getTransaction };

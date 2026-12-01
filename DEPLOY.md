@@ -84,7 +84,7 @@ Documentação: https://alphahub-sub.online/docs
    IPs de saída do Render (*Render → serviço → Connect → Outbound*).
 
 Como funciona:
-- O PIX é gerado com `POST /api/api/pix` (header `X-Api-Key`). A AlphaHub exige nome, e-mail,
+- O PIX é gerado com `POST /api/pix` (header `X-Api-Key`). A AlphaHub exige nome, e-mail,
   telefone e **CPF** do pagador: o site pede o CPF na primeira compra e guarda no cadastro.
 - O webhook é conferido pela assinatura HMAC-SHA256 do corpo (`X-Webhook-Signature`) e o pedido
   é achado pelo `transaction_code`. As cotas só são entregues se o `amount` pago cobrir o pedido.

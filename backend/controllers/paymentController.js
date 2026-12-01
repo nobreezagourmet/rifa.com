@@ -557,6 +557,47 @@ const formatMyOrder = (order) => {
     };
 };
 
+// Confirmação sem depender do webhook: enquanto o cliente está na tela do PIX
+// (ela consulta o pedido a cada 5 s), o servidor pergunta à própria AlphaHub,
+// com a chave secreta, se a cobrança foi paga. Serve para webhook perdido e
+// para rodar no computador (localhost), onde o webhook da AlphaHub não chega.
+// No máximo uma consulta a cada 10 s por pedido.
+const GATEWAY_CHECK_MS = 10000;
+const lastGatewayCheck = new Map();
+
+const reconcileWithGateway = async (order) => {
+    if (order.status !== 'pending' || !order.transactionId) return order;
+    const key = String(order._id);
+    const now = Date.now();
+    if (now - (lastGatewayCheck.get(key) || 0) < GATEWAY_CHECK_MS) return order;
+    if (lastGatewayCheck.size > 10000) lastGatewayCheck.clear();
+    lastGatewayCheck.set(key, now);
+
+    const tx = await alphahubService.getTransaction(order.transactionId).catch(() => null);
+    if (!tx) return order;
+
+    try {
+        if (PAID_STATUSES.has(tx.status)) {
+            if (!Number.isFinite(tx.amount) || tx.amount + 0.009 < order.amount) {
+                console.error(`[pagamento] AlphaHub diz pago, mas o valor (${tx.amount}) não cobre o pedido ${order._id} (${order.amount}) — NÃO entregue`);
+                return order;
+            }
+            const result = await deliverOrder(order._id, order.transactionId);
+            if (result && !result.alreadyPaid && !result.refunded) {
+                console.log(`[pagamento] pedido ${order._id} confirmado por consulta à AlphaHub: ${result.delivered} cota(s)`);
+            }
+        } else if (FAILED_STATUSES.has(tx.status)) {
+            await closeOrder(order._id, 'cancelled');
+        } else {
+            return order;
+        }
+    } catch (error) {
+        console.error(`[pagamento] falha ao aplicar a consulta do pedido ${order._id}: ${error.message}`);
+        return order;
+    }
+    return Order.findById(order._id).select('+pixCopyPaste +pixQRCode');
+};
+
 // @desc    Situação de UM pedido do cliente logado (a tela de pagamento consulta
 //          para mostrar "pagamento confirmado" sozinha). Pedido de outra pessoa = 404.
 // @route   GET /api/payment/orders/:id
@@ -566,10 +607,13 @@ const getMyOrder = asyncHandler(async (req, res) => {
         res.status(400);
         throw new Error('Pedido inválido');
     }
-    const order = await Order.findOne({ _id: req.params.id, userId: req.user._id }).select('+pixCopyPaste +pixQRCode');
+    let order = await Order.findOne({ _id: req.params.id, userId: req.user._id }).select('+pixCopyPaste +pixQRCode');
     if (!order) {
         res.status(404);
         throw new Error('Pedido não encontrado');
+    }
+    if (order.status === 'pending' && order.expiresAt > new Date()) {
+        order = (await reconcileWithGateway(order)) || order;
     }
     res.json({ success: true, data: formatMyOrder(order) });
 });

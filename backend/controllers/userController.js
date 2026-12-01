@@ -7,6 +7,7 @@ const { checkPassword } = require('../utils/passwordPolicy');
 const totp = require('../utils/totp');
 const { audit } = require('../utils/audit');
 const { verifyCaptcha } = require('../utils/captcha');
+const { normalizeCpf, isValidCpf } = require('../utils/cpf');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // passwordMax (128) vale só no LOGIN: contas antigas podem ter senha longa (o bcrypt
@@ -139,6 +140,7 @@ const registerUser = asyncHandler(async (req, res) => {
     const name = typeof req.body.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ') : '';
     const email = normalizeEmail(req.body.email);
     const phone = typeof req.body.phone === 'string' ? req.body.phone.replace(/\D/g, '') : '';
+    const cpf = typeof req.body.cpf === 'string' ? normalizeCpf(req.body.cpf) : '';
     const { password } = req.body;
 
     if (!name || name.length < 2) {
@@ -156,6 +158,11 @@ const registerUser = asyncHandler(async (req, res) => {
     if (phone.length < 10 || phone.length > 11) {
         res.status(400);
         throw new Error('Telefone inválido (use DDD + número)');
+    }
+    // CPF: o gateway PIX exige o de quem paga
+    if (!isValidCpf(cpf)) {
+        res.status(400);
+        throw new Error('CPF inválido. Confira os números digitados.');
     }
     const weak = checkPassword(password, { min: LIMITS.passwordMin, email, name });
     if (weak) {
@@ -183,7 +190,7 @@ const registerUser = asyncHandler(async (req, res) => {
     let user;
     for (let attempt = 1; ; attempt += 1) {
         try {
-            user = await User.create({ name, email, phone, password });
+            user = await User.create({ name, email, phone, cpf, password });
             break;
         } catch (error) {
             // Dois cadastros simultâneos com o mesmo e-mail: mesma mensagem neutra

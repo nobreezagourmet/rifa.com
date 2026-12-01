@@ -3,7 +3,7 @@
 // "Simular pagamento", envia ao backend o webhook assinado (X-Webhook-Signature)
 // no mesmo formato do gateway real.
 // Uso (na pasta backend):  npm run dev:pay      → http://127.0.0.1:5056
-// No backend/.env local: ALPHAHUB_API_URL=http://127.0.0.1:5056/api/api
+// No backend/.env local: ALPHAHUB_API_URL=http://127.0.0.1:5056/api
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
@@ -19,6 +19,9 @@ if (process.env.NODE_ENV === 'production') {
 const PORT = 5056;
 const BACKEND_URL = `http://127.0.0.1:${process.env.PORT || 5000}`;
 const SECRET = process.env.ALPHAHUB_WEBHOOK_SECRET;
+
+// Situação das cobranças de teste (para a consulta GET /pix/transactions/{id})
+const charges = new Map();
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const readBody = (req) => new Promise((resolve) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => resolve(b)); });
@@ -108,8 +111,8 @@ ${orders.map((o) => {
                 return sendJson(res, 403, { message: 'origem não permitida' });
             }
 
-            // Mesmo endpoint e formato de resposta da AlphaHub (POST /api/api/pix)
-            if (req.method === 'POST' && url.pathname === '/api/api/pix') {
+            // Mesmo endpoint e formato de resposta da AlphaHub (POST /api/pix)
+            if (req.method === 'POST' && url.pathname === '/api/pix') {
                 if (!String(req.headers['x-api-key'] || '').startsWith('sk_')) {
                     return sendJson(res, 401, { success: false, error: 'Chave inválida', error_code: 'API-401' });
                 }
@@ -121,6 +124,7 @@ ${orders.map((o) => {
                 const id = `tx_local_${crypto.randomBytes(10).toString('hex')}`;
                 console.log(`[gateway] PIX de teste: R$ ${p.amount} — ${p.product_name} (${p.product_description})`);
                 const now = Date.now();
+                charges.set(id, { status: 'PENDING', amount: Number(p.amount) });
                 return sendJson(res, 201, {
                     success: true,
                     data: {
@@ -136,11 +140,19 @@ ${orders.map((o) => {
                 });
             }
 
+            const txMatch = url.pathname.match(/^\/api\/pix\/transactions\/([\w-]+)$/);
+            if (req.method === 'GET' && txMatch) {
+                const charge = charges.get(txMatch[1]);
+                if (!charge) return sendJson(res, 404, { success: false, error: 'Pedido não encontrado', error_code: 'API-404' });
+                return sendJson(res, 200, { success: true, data: { id: txMatch[1], status: charge.status, amount: charge.amount } });
+            }
+
             if (req.method === 'POST' && url.pathname === '/simular') {
                 const form = new URLSearchParams(await readBody(req));
                 const tx = form.get('tx');
                 const status = ['expired', 'refunded', 'med'].includes(form.get('status')) ? form.get('status') : 'approved';
                 const order = await db.collection('orders').findOne({ transactionId: tx });
+                if (charges.has(tx)) charges.get(tx).status = status.toUpperCase();
                 // Formato do webhook da AlphaHub (valores em reais, como texto)
                 const result = await sendWebhook({
                     event: status,

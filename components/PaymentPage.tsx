@@ -4,6 +4,7 @@ import { apiRequest, getErrorMessage, ApiError } from '../services/api';
 import RaffleService from '../services/raffleService';
 import ReservedNumberSwap from './ReservedNumberSwap';
 import PixBox from './PixBox';
+import { formatCpf, isValidCpf } from '../utils/formatters';
 
 interface OrderResponse {
   success: boolean;
@@ -41,27 +42,6 @@ type Status = 'CREATING' | 'NEED_CPF' | 'AWAITING_PAYMENT' | 'PAID' | 'CLOSED' |
 
 // Intervalo da consulta "o pagamento já caiu?"
 const POLL_MS = 5000;
-
-// "12345678909" → "123.456.789-09" (enquanto digita)
-const formatCpf = (value: string): string => {
-  const d = value.replace(/\D/g, '').slice(0, 11);
-  return d
-    .replace(/^(\d{3})(\d)/, '$1.$2')
-    .replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3')
-    .replace(/\.(\d{3})(\d{1,2})$/, '.$1-$2');
-};
-
-const isValidCpf = (value: string): boolean => {
-  const cpf = value.replace(/\D/g, '');
-  if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
-  const digit = (len: number) => {
-    let sum = 0;
-    for (let i = 0; i < len; i += 1) sum += Number(cpf[i]) * (len + 1 - i);
-    const rest = (sum * 10) % 11;
-    return rest === 10 ? 0 : rest;
-  };
-  return digit(9) === Number(cpf[9]) && digit(10) === Number(cpf[10]);
-};
 
 const PaymentPage: React.FC<PaymentPageProps> = ({
   raffleId, raffleTitle, quantity, totalPrice, authToken, onBack, onGoToMyNumbers,
@@ -152,7 +132,7 @@ const PaymentPage: React.FC<PaymentPageProps> = ({
         <form onSubmit={submitCpf} className="text-center">
           <h1 className="text-2xl font-extrabold text-gray-900 mb-2">Informe seu CPF</h1>
           <p className="text-gray-600 mb-6">
-            O banco exige o CPF de quem paga o PIX. Pedimos só nesta primeira compra; ele fica guardado no seu cadastro.
+            Seu cadastro é de antes de pedirmos o CPF, e o banco exige o CPF de quem paga o PIX. Pedimos só uma vez; ele fica guardado no seu cadastro.
           </p>
           <label htmlFor="cpf" className="sr-only">CPF</label>
           <input
