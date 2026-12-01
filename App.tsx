@@ -5,8 +5,10 @@ import MyNumbersPage from './components/MyNumbersPage';
 import PaymentPage from './components/PaymentPage';
 import ResultsPage from './components/ResultsPage';
 import RulesPage from './components/RulesPage';
+import ContactPage from './components/ContactPage';
 import Header from './components/Header';
 import RaffleList from './components/RaffleList';
+import Footer from './components/Footer';
 import { AppView, AuthMode, Raffle, SiteSettings, User } from './types';
 import { apiRequest, SESSION_EXPIRED_EVENT } from './services/api';
 
@@ -135,6 +137,12 @@ const App: React.FC = () => {
 
   const goToRaffles = useCallback(() => setCurrentView(AppView.RAFFLE), []);
 
+  // Lista atualizada: a rifa aberta recebe os números atuais (vendidas/disponíveis).
+  // Se ela saiu da lista (encerrada/desativada), é fechada.
+  const handleRafflesLoaded = useCallback((list: Raffle[]) => {
+    setSelectedRaffle((prev) => (prev ? list.find((r) => r.id === prev.id) ?? null : prev));
+  }, []);
+
   const renderContent = () => {
     switch (currentView) {
       case AppView.AUTH:
@@ -176,11 +184,17 @@ const App: React.FC = () => {
       case AppView.RULES:
         return <RulesPage onBack={goToRaffles} />;
 
+      case AppView.CONTACT:
+        return <ContactPage key={authToken ? 'logado' : 'visitante'} user={currentUser} authToken={authToken} onBack={goToRaffles} />;
+
       case AppView.RAFFLE:
       default:
         return (
           <div className="space-y-8">
-            <RaffleList onRaffleSelect={handleRaffleSelect} />
+            <RaffleList onRaffleSelect={handleRaffleSelect} onLoaded={handleRafflesLoaded} />
+            {/* Sem rifa aberta (ou sem nenhuma rifa ativa): o rodapé continua dando acesso a
+                Resultados, Regulamento e Meus números. A página da rifa já tem o próprio rodapé. */}
+            {!selectedRaffle && <Footer onNavigate={handleNavigate} />}
             {selectedRaffle && (
               <div className="mt-8">
                 <RafflePage

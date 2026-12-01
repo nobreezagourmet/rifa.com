@@ -74,4 +74,17 @@ const admin = (req, res, next) => {
     return next();
 };
 
-module.exports = { protect, admin };
+// Login opcional: com token válido preenche req.user; sem token (ou token
+// inválido/expirado) segue como visitante — nunca bloqueia a requisição.
+const optionalAuth = (req, res, next) => {
+    if (!(req.headers.authorization || '').startsWith('Bearer ')) return next();
+    return protect(req, res, (err) => {
+        if (err) {
+            req.user = undefined;
+            res.statusCode = 200;
+        }
+        next();
+    });
+};
+
+module.exports = { protect, admin, optionalAuth };

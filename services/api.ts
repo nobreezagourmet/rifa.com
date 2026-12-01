@@ -14,11 +14,14 @@ export const SESSION_EXPIRED_EVENT = 'rafflehub:session-expired';
 
 export class ApiError extends Error {
   status: number;
+  // Corpo da resposta (ex.: { needs2fa: true } no login de admin com 2FA)
+  data: Record<string, unknown> | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, data: Record<string, unknown> | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -60,7 +63,7 @@ export async function apiRequest<T>(path: string, { method = 'GET', body, token 
   }
 
   if (!response.ok || payload?.success === false) {
-    throw new ApiError(payload?.message || `Erro ${response.status} ao comunicar com o servidor`, response.status);
+    throw new ApiError(payload?.message || `Erro ${response.status} ao comunicar com o servidor`, response.status, payload as Record<string, unknown> | null);
   }
 
   return data as T;

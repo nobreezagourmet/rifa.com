@@ -1,14 +1,20 @@
 const mongoose = require('mongoose');
 
-// Histórico de trocas de números (permuta 1 por 1) feitas pelo admin.
-// Cada registro guarda quem fez, quando e quais números mudaram de dono.
+// Histórico de trocas de números. Dois tipos:
+//  - 'admin'    : permuta 1 por 1 de números PAGOS entre dois clientes, feita pelo
+//                 admin (atendimento). Guarda quem fez, quando e o motivo.
+//  - 'reserved' : o próprio cliente trocou um número RESERVADO (PIX ainda não pago)
+//                 por outro número disponível. userB/numberB = número novo.
 const quotaSwapSchema = mongoose.Schema({
+    kind: { type: String, enum: ['admin', 'reserved'], default: 'admin', index: true },
     raffleId: { type: mongoose.Schema.Types.ObjectId, ref: 'Raffle', required: true, index: true },
-    adminId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    adminId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
     userA: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    numberA: { type: String, required: true }, // saiu de A e foi para B
-    userB: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    numberB: { type: String, required: true }, // saiu de B e foi para A
+    numberA: { type: String, required: true }, // admin: saiu de A e foi para B · reserved: número devolvido
+    userB: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    numberB: { type: String, required: true }, // admin: saiu de B e foi para A · reserved: número novo
+    reason: { type: String, default: '', maxlength: 300 },
 }, {
     timestamps: true,
 });

@@ -200,6 +200,11 @@ const limits = {
     register: rateLimit({ name: 'cadastro', windowMs: 60 * MIN, max: 10, message: 'Muitos cadastros feitos a partir desta conexão.' }),
     // Pedidos/reservas: impede robôs de travar as cotas
     createOrder: rateLimit({ name: 'pedido', windowMs: 10 * MIN, max: 15, message: 'Muitos pedidos em pouco tempo.' }),
+    // Fale conosco: novas mensagens (anti-spam) e consultas por protocolo/código (anti-adivinhação)
+    supportCreate: rateLimit({ name: 'atendimento', windowMs: 60 * MIN, max: 6, message: 'Muitas mensagens enviadas a partir desta conexão.' }),
+    supportLookup: rateLimit({ name: 'atendimento-consulta', windowMs: 15 * MIN, max: 30, message: 'Muitas consultas de atendimento.' }),
+    // Troca de número reservado pelo cliente (contra varredura de números livres)
+    swap: rateLimit({ name: 'troca', windowMs: 10 * MIN, max: 30, message: 'Muitas tentativas de troca de número.' }),
     // Ativar/desativar 2FA (exige senha): impede adivinhar a senha por aqui
     twoFactor: rateLimit({ name: '2fa', windowMs: 15 * MIN, max: 10, message: 'Muitas tentativas na verificação em duas etapas.' }),
     // Limite geral da API (por IP): só memória — é alto volume e não protege segredo nenhum

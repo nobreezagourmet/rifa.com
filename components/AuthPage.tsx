@@ -3,7 +3,7 @@ import { AuthData, AuthMode, User } from '../types';
 import InputField from './InputField';
 import { formatPhoneNumber } from '../utils/formatters';
 import SpinnerIcon from './icons/SpinnerIcon';
-import { apiRequest, getErrorMessage } from '../services/api';
+import { apiRequest, ApiError, getErrorMessage } from '../services/api';
 import Turnstile, { TurnstileHandle, TURNSTILE_SITE_KEY } from './Turnstile';
 
 interface AuthPageProps {
@@ -25,6 +25,9 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [captchaToken, setCaptchaToken] = useState('');
+  // Conta com verificação em duas etapas (admins): o servidor pede o código do app
+  const [needsCode, setNeedsCode] = useState(false);
+  const [code, setCode] = useState('');
   const captchaRef = useRef<TurnstileHandle>(null);
 
   const isLogin = mode === AuthMode.LOGIN;
@@ -61,7 +64,7 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
         {
           method: 'POST',
           body: isLogin
-            ? { email: formData.email, password: formData.password }
+            ? { email: formData.email, password: formData.password, ...(needsCode && code ? { code: code.trim() } : {}) }
             : { name: formData.name, email: formData.email, phone: formData.phone, password: formData.password, captchaToken },
         }
       );
@@ -70,6 +73,10 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
       const { token, ...user } = response.data;
       onAuthSuccess(user, token);
     } catch (err) {
+      if (isLogin && err instanceof ApiError && err.data?.needs2fa) {
+        setNeedsCode(true);
+        setCode('');
+      }
       setError(getErrorMessage(err));
       // O token do CAPTCHA vale uma vez só: gera outro para a próxima tentativa
       if (!isLogin) captchaRef.current?.reset();
@@ -88,6 +95,8 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
     setMode(isLogin ? AuthMode.REGISTER : AuthMode.LOGIN);
     setError('');
     setCaptchaToken('');
+    setNeedsCode(false);
+    setCode('');
   };
 
   return (
@@ -147,6 +156,20 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
             onChange={(e) => handleInputChange('password', e.target.value)}
             required
           />
+
+          {isLogin && needsCode && (
+            <InputField
+              id="auth-code"
+              label="Código de 6 dígitos do autenticador"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+              autoFocus
+            />
+          )}
 
           {!isLogin && (
             <Turnstile

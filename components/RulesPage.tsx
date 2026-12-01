@@ -7,11 +7,11 @@ interface RulesPageProps {
 const sections = [
   {
     title: '1. O Sorteio',
-    text: 'O sorteio será realizado com base no resultado do primeiro prêmio da Loteria Federal, na data estipulada no título da rifa. Utilizaremos os 5 últimos dígitos do bilhete sorteado. Por exemplo, se o bilhete sorteado for "54321", o ganhador será o participante que possuir o número correspondente.',
+    text: 'O sorteio será realizado com base no resultado do primeiro prêmio da Loteria Federal, na data informada na descrição da rifa. As vendas são encerradas antes da divulgação do resultado. Usamos os últimos dígitos do bilhete conforme o tamanho da rifa: rifa de 100 cotas, os 2 últimos; de 1.000 cotas, os 3 últimos; de 10.000, os 4 últimos; de 100.000, os 5 dígitos. Se esses dígitos forem todos zero, vale o último número da rifa (ex.: "00000" corresponde a 100000). Exemplo: bilhete "54321" em uma rifa de 100 cotas → número 021. Só concorrem números pagos. A origem do resultado e o horário em que as vendas foram encerradas ficam publicados na página de Resultados.',
   },
   {
     title: '2. Participação e Pagamento',
-    text: 'A participação é confirmada apenas após o pagamento via Pix. O não pagamento até a data limite resultará no cancelamento automático da reserva, e o número voltará a ficar disponível para outros participantes. É de responsabilidade do participante verificar a confirmação do pagamento.',
+    text: 'Os números são sorteados automaticamente entre os disponíveis no momento do pedido. A participação é confirmada apenas após o pagamento via Pix, dentro do prazo mostrado na tela de pagamento. Sem pagamento no prazo, a reserva é cancelada automaticamente e os números voltam a ficar disponíveis. Enquanto o Pix não for pago e as vendas estiverem abertas, você pode trocar um número reservado por outro disponível. Pagamentos devolvidos (estorno) cancelam os números correspondentes.',
   },
   {
     title: '3. Entrega do Prêmio',
@@ -26,7 +26,7 @@ const sections = [
 const RulesPage: React.FC<RulesPageProps> = ({ onBack }) => {
   return (
     <div className="bg-white border border-gray-200 rounded-2xl shadow-xl p-8 md:p-12 w-full max-w-2xl mx-auto animate-fade-in mt-10">
-      <button onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">&larr; Voltar para a rifa</button>
+      <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">&larr; Voltar para a rifa</button>
       <div className="text-left text-gray-600 space-y-4">
         <h1 className="text-3xl font-extrabold text-gray-900 mb-6 text-center">Regulamento da Rifa</h1>
         {sections.map((s) => (

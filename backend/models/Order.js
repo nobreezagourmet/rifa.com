@@ -13,11 +13,22 @@ const orderSchema = mongoose.Schema({
     numbers: [{ type: String }],
     status: {
         type: String,
-        enum: ['pending', 'paid', 'expired', 'cancelled'],
+        // refunded = pagamento devolvido pelo gateway (estorno/MED/chargeback):
+        // as cotas do pedido voltam ao estoque e o pedido nunca mais é entregue.
+        enum: ['pending', 'paid', 'expired', 'cancelled', 'refunded'],
         default: 'pending',
         index: true,
     },
+    refundedAt: { type: Date, default: null },
+    // Cotas efetivamente retiradas do cliente no estorno
+    revokedCount: { type: Number, default: 0 },
+    // Trocas de número reservado feitas pelo próprio cliente (limitadas por pedido)
+    swapCount: { type: Number, default: 0 },
     transactionId: { type: String, default: null },
+    // Código PIX do pedido: permite ao cliente voltar e pagar depois de sair da
+    // tela de pagamento. Só é devolvido ao DONO do pedido, e só enquanto pendente.
+    pixCopyPaste: { type: String, default: null, select: false },
+    pixQRCode: { type: String, default: null, select: false },
     expiresAt: { type: Date, required: true },
     paidAt: { type: Date, default: null },
     // Pagamento chegou depois da reserva expirar: números entregues no lugar
@@ -30,6 +41,11 @@ const orderSchema = mongoose.Schema({
 
 orderSchema.index({ transactionId: 1 }, { unique: true, partialFilterExpression: { transactionId: { $type: 'string' } } });
 orderSchema.index({ status: 1, expiresAt: 1 });
+// Vendas pagas por data (Visão geral e notificações) e estornos recentes
+orderSchema.index({ status: 1, paidAt: -1 });
+orderSchema.index({ status: 1, refundedAt: -1 }, { partialFilterExpression: { status: 'refunded' } });
+// Reembolsos pendentes (pagos com cotas faltando)
+orderSchema.index({ paidAt: -1 }, { name: 'pending_refunds', partialFilterExpression: { status: 'paid', shortfall: { $gt: 0 } } });
 orderSchema.index({ userId: 1, raffleId: 1, status: 1 });
 // Limite de pedidos não pagos por conta na última hora (services/orderLimits.js)
 orderSchema.index({ userId: 1, createdAt: -1 });

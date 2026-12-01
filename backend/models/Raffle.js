@@ -90,6 +90,21 @@ const raffleSchema = mongoose.Schema({
         type: Date,
         default: null,
     },
+    // Quando as vendas foram encerradas (rifa desativada). O sorteio só é aceito
+    // com as vendas encerradas, e o número vencedor precisa vir de um pedido
+    // feito ANTES disso: ninguém compra depois de o resultado ser conhecido.
+    salesClosedAt: {
+        type: Date,
+        default: null,
+    },
+    // Origem verificável do resultado (ex.: "Loteria Federal, concurso 5912, 29/11/2026").
+    // Fica pública na página de resultados para qualquer participante conferir.
+    drawReference: {
+        type: String,
+        default: null,
+        trim: true,
+        maxlength: 200,
+    },
     // Campo para estatísticas
     totalParticipants: {
         type: Number,
@@ -119,6 +134,14 @@ raffleSchema.pre('save', function () {
         this.creationId = `RFL-${generateUUID()}`;
     }
 });
+
+// Situação da rifa para quem vê os números: 'finalizada' (sorteada),
+// 'encerrada' (vendas fechadas, aguardando sorteio) ou 'ativa'
+raffleSchema.statics.phaseOf = function (raffle) {
+    if (!raffle) return 'encerrada';
+    if (raffle.status === 'completed') return 'finalizada';
+    return raffle.status === 'active' && raffle.isActive ? 'ativa' : 'encerrada';
+};
 
 // Método para obter ID formatado
 raffleSchema.methods.getFormattedId = function() {

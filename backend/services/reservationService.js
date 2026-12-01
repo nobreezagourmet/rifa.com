@@ -12,7 +12,7 @@ const reservationMs = () => RESERVATION_MINUTES * 60 * 1000;
 // estão reservadas para o mesmo dono — nada que já foi pago é tocado).
 const releaseOrderQuotas = (order, session) => Quota.updateMany(
     { raffleId: order.raffleId, number: { $in: order.numbers }, status: 'reserved', ownerId: order.userId },
-    { $set: { status: 'available' }, $unset: { ownerId: 1, reservationTimestamp: 1 } },
+    { $set: { status: 'available' }, $unset: { ownerId: 1, reservationTimestamp: 1, orderId: 1 } },
     { session }
 );
 
@@ -53,7 +53,7 @@ const expireReservations = async () => {
     const orphanCutoff = new Date(now.getTime() - reservationMs() - 10 * 60 * 1000);
     const orphans = await Quota.updateMany(
         { status: 'reserved', $or: [{ reservationTimestamp: { $lte: orphanCutoff } }, { reservationTimestamp: { $exists: false } }] },
-        { $set: { status: 'available' }, $unset: { ownerId: 1, reservationTimestamp: 1 } }
+        { $set: { status: 'available' }, $unset: { ownerId: 1, reservationTimestamp: 1, orderId: 1 } }
     );
 
     if (expired || orphans.modifiedCount) {

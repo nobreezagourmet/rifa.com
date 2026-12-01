@@ -20,6 +20,10 @@ services:
         value: "22"
       - key: JWT_SECRET
         generateValue: true  # o Render gera um segredo aleatório forte
+      - key: TOTP_ENCRYPTION_KEY
+        generateValue: true  # chave do 2FA separada do JWT_SECRET (2FA antigo continua funcionando)
+      - key: MAX_SWAPS_PER_ORDER
+        value: "10"
       - key: MONGO_URI
         sync: false
       - key: CORS_ORIGINS
@@ -42,11 +46,7 @@ services:
         value: "5"
       - key: TURNSTILE_SECRET_KEY
         sync: false          # CAPTCHA do cadastro (Cloudflare Turnstile → Secret Key)
-      - key: XFLOW_API_URL
-        sync: false
-      - key: XFLOW_CLIENT_ID
-        sync: false
-      - key: XFLOW_SECRET_KEY
-        sync: false
-      - key: XFLOW_WEBHOOK_SECRET
-        sync: false
+      - key: ALPHAHUB_SECRET_KEY
+        sync: false          # chave secreta sk_live_... (AlphaHub → Integrações → API Keys)
+      - key: ALPHAHUB_WEBHOOK_SECRET
+        sync: false          # whsec_... do webhook cadastrado na AlphaHub

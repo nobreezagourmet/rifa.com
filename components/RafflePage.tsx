@@ -25,7 +25,9 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
 
   // Ao escolher uma rifa (ou um combo) na lista, rola até a área de compra
   useEffect(() => {
-    containerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // Respeita "reduzir movimento" do sistema (acessibilidade): rola direto, sem animação
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    containerRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   }, []);
 
   const soldOut = available === 0;
@@ -39,6 +41,16 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
 
   const handleIncrement = () => setQuantity((prev) => Math.min(maxQuantity, prev + STEP));
   const handleDecrement = () => setQuantity((prev) => Math.max(0, prev - STEP));
+  // Quantidade digitada: só números, limitada ao máximo permitido
+  const handleTyped = (value: string) => {
+    const n = parseInt(value.replace(/\D/g, ''), 10);
+    setQuantity(Number.isFinite(n) ? Math.min(maxQuantity, Math.max(0, n)) : 0);
+  };
+
+  // A lista de rifas atualiza a cada 30 s: se agora restam menos cotas, ajusta a escolha
+  useEffect(() => {
+    setQuantity((prev) => Math.min(prev, maxQuantity));
+  }, [maxQuantity]);
 
   return (
     <div ref={containerRef} className="scroll-mt-4">
@@ -82,6 +94,7 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
                     {packages.map((pkg) => (
                       <div key={pkg} className="relative">
                         <button
+                          type="button"
                           onClick={() => setQuantity(pkg)}
                           className={`w-full h-full py-3 px-2 rounded-xl border-2 font-semibold transition-colors duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200 ${
                             quantity === pkg
@@ -108,6 +121,7 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
                 </p>
                 <div className="flex items-center justify-center bg-gray-100 rounded-xl p-2">
                   <button
+                    type="button"
                     onClick={handleDecrement}
                     disabled={quantity === 0}
                     className="p-3 text-gray-800 rounded-lg hover:bg-gray-200 transition-colors duration-200 disabled:text-gray-300 disabled:cursor-not-allowed"
@@ -115,8 +129,17 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
                   >
                     <MinusIcon />
                   </button>
-                  <span className="w-24 text-center text-gray-900 text-2xl font-bold mx-2" aria-live="polite">{quantity}</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={quantity}
+                    onChange={(e) => handleTyped(e.target.value)}
+                    onFocus={(e) => e.target.select()}
+                    className="w-24 text-center text-gray-900 text-2xl font-bold mx-2 bg-transparent border-b-2 border-gray-300 focus:border-emerald-500 focus:outline-none"
+                    aria-label="Quantidade de cotas"
+                  />
                   <button
+                    type="button"
                     onClick={handleIncrement}
                     disabled={quantity >= maxQuantity}
                     className="p-3 text-gray-800 rounded-lg hover:bg-gray-200 transition-colors duration-200 disabled:text-gray-300 disabled:cursor-not-allowed"
@@ -127,6 +150,7 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
                 </div>
               </div>
 
+              <p className="text-center text-xs text-gray-400 -mt-3 mb-4">Use os botões (de 10 em 10) ou digite a quantidade.</p>
               {limitedByOrder && (
                 <p className="text-center text-sm text-gray-500 -mt-3 mb-4">
                   Máximo de {perOrderLimit.toLocaleString('pt-BR')} cotas por pedido.
@@ -139,6 +163,7 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
               </div>
 
               <button
+                type="button"
                 onClick={() => onPurchase(quantity)}
                 disabled={quantity === 0}
                 className="w-full btn-primary text-white py-4 px-4 rounded-xl text-lg font-bold disabled:bg-gray-300 disabled:bg-none disabled:cursor-not-allowed disabled:shadow-none disabled:transform-none uppercase tracking-wider"

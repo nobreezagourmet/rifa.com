@@ -83,21 +83,37 @@ const otpauthUrl = (secretBase32, accountName) => {
 };
 
 // ---------- Criptografia do segredo no banco ----------
-const key = () => crypto.hkdfSync('sha256', Buffer.from(process.env.JWT_SECRET || ''), Buffer.alloc(0), Buffer.from('rafflehub-totp-v1'), 32);
+// Chave própria (TOTP_ENCRYPTION_KEY) recomendada: assim trocar o JWT_SECRET
+// (ex.: após um vazamento) não inutiliza o 2FA de todos os admins. Sem ela,
+// continua derivando do JWT_SECRET (compatível com os segredos já gravados).
+const deriveKey = (material) => Buffer.from(crypto.hkdfSync('sha256', Buffer.from(material || ''), Buffer.alloc(0), Buffer.from('rafflehub-totp-v1'), 32));
+const keys = () => {
+    const list = [process.env.TOTP_ENCRYPTION_KEY, process.env.JWT_SECRET].filter(Boolean);
+    return [...new Set(list)].map(deriveKey);
+};
 
 const encrypt = (plain) => {
     const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', Buffer.from(key()), iv);
+    const cipher = crypto.createCipheriv('aes-256-gcm', keys()[0], iv);
     const data = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
     return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), data.toString('base64')].join(':');
 };
 
+// Tenta a chave atual e, se falhar, a derivada do JWT_SECRET (segredos antigos)
 const decrypt = (stored) => {
     const [version, iv, tag, data] = String(stored || '').split(':');
     if (version !== 'v1') throw new Error('Formato de segredo 2FA desconhecido');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', Buffer.from(key()), Buffer.from(iv, 'base64'));
-    decipher.setAuthTag(Buffer.from(tag, 'base64'));
-    return Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8');
+    let lastError;
+    for (const k of keys()) {
+        try {
+            const decipher = crypto.createDecipheriv('aes-256-gcm', k, Buffer.from(iv, 'base64'));
+            decipher.setAuthTag(Buffer.from(tag, 'base64'));
+            return Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8');
+        } catch (error) {
+            lastError = error;
+        }
+    }
+    throw lastError || new Error('Sem chave para o segredo 2FA');
 };
 
 module.exports = { generateSecret, otpauthUrl, verify, encrypt, decrypt, hotp, base32Decode, currentStep };

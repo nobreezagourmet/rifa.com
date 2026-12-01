@@ -80,7 +80,7 @@ não liberar esse backend.
 | `JWT_EXPIRES_IN` | não | validade do login dos clientes (padrão `2d`) |
 | `CORS_ORIGINS` | **sim** (produção) | endereço(s) do site, separados por vírgula; só https, sem caminho. Sem ele o servidor não sobe |
 | `PUBLIC_URL` | **sim** (produção) | URL pública do backend (links das imagens). Sem ele o servidor não sobe |
-| `XFLOW_API_URL`, `XFLOW_CLIENT_ID`, `XFLOW_SECRET_KEY`, `XFLOW_WEBHOOK_SECRET` | para vender | gateway PIX |
+| `ALPHAHUB_SECRET_KEY`, `ALPHAHUB_WEBHOOK_SECRET` | para vender | gateway PIX AlphaHub (`ALPHAHUB_API_URL` só para o simulador local) |
 
 ## API
 
@@ -139,7 +139,7 @@ pública, mas sem login ele não mostra nenhum dado.
   tem CSP e headers de segurança no `vercel.json` — **se o endereço do backend mudar, atualize
   `img-src` e `connect-src` lá**. O QR Code do PIX é gerado no navegador.
 - **Segredos fracos**: em produção o backend não sobe se `JWT_SECRET` tiver menos de 32 caracteres
-  ou `XFLOW_WEBHOOK_SECRET` menos de 16.
+  ou `ALPHAHUB_WEBHOOK_SECRET` menos de 16.
 - **Senha de administrador**: mínimo 12 caracteres, com maiúscula, minúscula e número.
 - **Auditoria**: toda ação de admin que altera dados é registrada no log (`[auditoria] ...`).
 - **Dependências**: `npm audit` sem vulnerabilidades no site e no backend (rodar de novo todo mês).
@@ -154,9 +154,9 @@ pública, mas sem login ele não mostra nenhum dado.
 
 ## Pendências conhecidas
 
-1. **XFLOW**: confirmar endpoint, payload, nome do header de assinatura e os campos do webhook
-   (`transactionId`/`transaction_id`, `status`, `amount`) na documentação oficial. Se possível,
-   configurar no PIX o mesmo prazo de `RESERVATION_MINUTES`.
+1. **AlphaHub**: fazer um PIX real de teste (R$ 0,01) para confirmar o formato do webhook na
+   prática (a documentação tem exemplos inconsistentes) e usar `RESERVATION_MINUTES=30`
+   (validade do PIX deles).
 
 > Contadores de vendas: as cotas vendidas/reservadas de cada rifa são contadas direto na
 > coleção `quotas`, e o webhook de pagamento atualiza as estatísticas do cliente

@@ -11,7 +11,7 @@
     <style>
         body {
             font-family: 'Inter', system-ui, sans-serif;
-            background: #ffffff;
+            background: #f8fafc;
             color: #111827;
         }
         .glass {
@@ -31,282 +31,419 @@
         .field:focus { outline: none; border-color: #10b981; box-shadow: 0 0 0 4px #d1fae5; }
     </style>
 </head>
-<body class="min-h-screen p-4">
-    <div class="max-w-7xl mx-auto">
-        <!-- Header -->
-        <header class="glass rounded-2xl shadow-xl p-6 mb-6">
-            <div class="flex flex-wrap gap-4 justify-between items-center">
-                <div class="flex items-center space-x-4">
-                    <div class="w-12 h-12 bg-emerald-50 rounded-full flex items-center justify-center">
-                        <i class="fas fa-crown text-emerald-600 text-xl"></i>
-                    </div>
-                    <div>
-                        <h1 class="text-2xl font-bold text-gray-900">Painel Administrativo</h1>
-                        <p class="text-gray-600">Sistema de Gestão de Rifas</p>
-                    </div>
+<body class="min-h-screen">
+
+    <!-- ===================== LOGIN ===================== -->
+    <div id="loginSection" class="min-h-screen flex items-center justify-center p-4">
+        <div class="glass rounded-2xl p-8 w-full max-w-md">
+            <div class="text-center mb-8">
+                <div class="w-16 h-16 bg-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg">
+                    <i class="fas fa-ticket-alt text-white text-2xl"></i>
                 </div>
-                <div id="userBox" class="hidden flex items-center space-x-4">
-                    <div class="text-right">
-                        <p class="text-gray-600 text-sm">Conectado como</p>
-                        <p class="text-gray-900 font-semibold" id="userName"></p>
-                    </div>
-                    <button id="logoutBtn" class="bg-red-50 hover:bg-red-100 text-red-600 px-4 py-2 rounded-lg transition-colors">
-                        <i class="fas fa-sign-out-alt mr-2"></i>Sair
-                    </button>
-                </div>
+                <h1 class="text-2xl font-bold text-gray-900 mb-1">Painel RaffleHub</h1>
+                <p class="text-gray-600">Entre para gerenciar as rifas</p>
             </div>
-        </header>
-
-        <!-- Login -->
-        <div id="loginSection" class="glass rounded-2xl shadow-xl p-8">
-            <div class="max-w-md mx-auto">
-                <div class="text-center mb-8">
-                    <div class="w-20 h-20 bg-emerald-50 rounded-full flex items-center justify-center mx-auto mb-4">
-                        <i class="fas fa-lock text-emerald-600 text-3xl"></i>
-                    </div>
-                    <h2 class="text-2xl font-bold text-gray-900 mb-2">Acesso Administrativo</h2>
-                    <p class="text-gray-600">Faça login para gerenciar as rifas</p>
+            <form id="loginForm" class="space-y-4">
+                <div>
+                    <label for="email" class="block text-gray-700 text-sm font-medium mb-2">E-mail</label>
+                    <input type="email" id="email" required autocomplete="username" class="field py-3">
                 </div>
-                <form id="loginForm" class="space-y-4">
-                    <div>
-                        <label for="email" class="block text-gray-700 text-sm font-medium mb-2">E-mail</label>
-                        <input type="email" id="email" required autocomplete="username" class="field py-3">
-                    </div>
-                    <div>
-                        <label for="password" class="block text-gray-700 text-sm font-medium mb-2">Senha</label>
-                        <input type="password" id="password" required autocomplete="current-password" class="field py-3">
-                    </div>
-                    <div id="codeField" class="hidden">
-                        <label for="loginCode" class="block text-gray-700 text-sm font-medium mb-2">Código de 6 dígitos do aplicativo autenticador</label>
-                        <input type="text" id="loginCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" class="field py-3 text-center text-2xl tracking-widest font-mono">
-                    </div>
-                    <button type="submit" id="loginBtn" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-lg transition-colors">
-                        <i class="fas fa-sign-in-alt mr-2"></i>Entrar
-                    </button>
-                </form>
-                <div id="loginStatus" class="mt-4"></div>
-            </div>
-        </div>
-
-        <!-- Dashboard -->
-        <div id="dashboardSection" class="hidden space-y-8">
-            <!-- Segurança da conta: verificação em duas etapas (2FA) -->
-            <section id="securitySection" class="glass rounded-2xl shadow-xl p-8">
-                <div id="twoFactorRequired" class="hidden mb-6 p-4 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
-                    <strong><i class="fas fa-shield-alt mr-2"></i>Obrigatório:</strong> ative a verificação em duas etapas para liberar o painel.
+                <div>
+                    <label for="password" class="block text-gray-700 text-sm font-medium mb-2">Senha</label>
+                    <input type="password" id="password" required autocomplete="current-password" class="field py-3">
                 </div>
-                <h2 class="text-xl font-bold text-gray-900 mb-2"><i class="fas fa-shield-alt text-emerald-600 mr-2"></i>Segurança da conta</h2>
-                <p class="text-gray-500 text-sm mb-6">Com a verificação em duas etapas, além da senha é preciso um código que muda a cada 30 segundos no seu celular (Google Authenticator, Microsoft Authenticator ou Authy). Mesmo que alguém descubra sua senha, não consegue entrar.</p>
-                <div id="twoFactorBox"></div>
-                <div id="twoFactorStatus" class="mt-4"></div>
-            </section>
-            <!-- Reembolsos pendentes (só aparece quando houver) -->
-            <section id="refundsSection" class="hidden rounded-2xl p-6 bg-red-50 border border-red-200">
-                <h2 class="text-lg font-bold text-red-800 mb-1"><i class="fas fa-exclamation-triangle mr-2"></i>Pagamentos que precisam de reembolso</h2>
-                <p class="text-sm text-red-700 mb-4">O PIX foi pago depois que a reserva expirou e a rifa já não tinha cotas livres para entregar. Devolva o valor indicado a cada cliente.</p>
-                <div id="refundsList" class="space-y-2"></div>
-            </section>
-
-            <!-- Estatísticas -->
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div class="glass rounded-2xl p-6">
-                    <div class="w-12 h-12 bg-emerald-50 rounded-lg flex items-center justify-center mb-4">
-                        <i class="fas fa-ticket-alt text-emerald-600 text-xl"></i>
-                    </div>
-                    <h3 class="text-gray-900 text-2xl font-bold mb-1" id="statQuotas">—</h3>
-                    <p class="text-gray-600 text-sm">Cotas vendidas / total</p>
+                <div id="codeField" class="hidden">
+                    <label for="loginCode" class="block text-gray-700 text-sm font-medium mb-2">Código de 6 dígitos do aplicativo autenticador</label>
+                    <input type="text" id="loginCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" class="field py-3 text-center text-2xl tracking-widest font-mono">
                 </div>
-                <div class="glass rounded-2xl p-6">
-                    <div class="w-12 h-12 bg-blue-50 rounded-lg flex items-center justify-center mb-4">
-                        <i class="fas fa-users text-blue-600 text-xl"></i>
-                    </div>
-                    <h3 class="text-gray-900 text-2xl font-bold mb-1" id="statUsers">—</h3>
-                    <p class="text-gray-600 text-sm">Usuários cadastrados</p>
-                </div>
-                <div class="glass rounded-2xl p-6">
-                    <div class="w-12 h-12 bg-purple-50 rounded-lg flex items-center justify-center mb-4">
-                        <i class="fas fa-gift text-purple-600 text-xl"></i>
-                    </div>
-                    <h3 class="text-gray-900 text-2xl font-bold mb-1" id="statRaffles">—</h3>
-                    <p class="text-gray-600 text-sm">Rifas ativas / total</p>
-                </div>
-            </div>
-
-            <!-- Identidade visual -->
-            <section class="glass rounded-2xl shadow-xl p-8">
-                <h2 class="text-xl font-bold text-gray-900 mb-2"><i class="fas fa-palette text-emerald-600 mr-2"></i>Logo do site</h2>
-                <p class="text-gray-500 text-sm mb-6">A logo aparece no cabeçalho do site. Recomendado: PNG com fundo transparente, ~400 × 120 px (JPG, PNG, WEBP ou GIF, até 10MB).</p>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
-                    <div id="logoPreview" class="w-full h-28 rounded-lg bg-gray-100 flex items-center justify-center p-3"></div>
-                    <div class="flex flex-wrap gap-2">
-                        <input type="file" id="logoFile" accept="image/jpeg,image/png,image/gif,image/webp" class="field flex-1 min-w-[200px] text-gray-600">
-                        <button type="button" data-kind="logo" data-action="upload-brand" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg"><i class="fas fa-upload mr-2"></i>Enviar</button>
-                        <button type="button" data-kind="logo" data-action="remove-brand" class="bg-gray-100 hover:bg-gray-200 text-gray-800 px-4 py-2 rounded-lg">Remover</button>
-                    </div>
-                </div>
-                <div id="brandStatus" class="mt-4"></div>
-            </section>
-
-            <!-- Criar rifa -->
-            <section class="glass rounded-2xl shadow-xl p-8">
-                <h2 class="text-xl font-bold text-gray-900 mb-6"><i class="fas fa-plus-circle text-emerald-600 mr-2"></i>Criar Nova Rifa</h2>
-                <form id="createRaffleForm" class="space-y-4">
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <label for="raffleTitle" class="block text-gray-700 text-sm font-medium mb-2">Título da rifa</label>
-                            <input type="text" id="raffleTitle" required maxlength="150" class="field" placeholder="Ex.: Rifa de um iPhone">
-                        </div>
-                        <div>
-                            <label for="raffleImage" class="block text-gray-700 text-sm font-medium mb-2">Imagem (opcional, até 10MB)</label>
-                            <input type="file" id="raffleImage" accept="image/jpeg,image/png,image/gif,image/webp" class="field text-gray-600">
-                        </div>
-                    </div>
-                    <div>
-                        <label for="raffleDescription" class="block text-gray-700 text-sm font-medium mb-2">Descrição (opcional)</label>
-                        <textarea id="raffleDescription" rows="2" maxlength="1000" class="field" placeholder="Detalhes do prêmio, data do sorteio..."></textarea>
-                    </div>
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div>
-                            <label for="pricePerQuota" class="block text-gray-700 text-sm font-medium mb-2">Preço por cota (R$)</label>
-                            <input type="number" id="pricePerQuota" required min="0.01" step="0.01" value="10.00" class="field">
-                        </div>
-                        <div>
-                            <label for="totalQuotas" class="block text-gray-700 text-sm font-medium mb-2">Total de cotas</label>
-                            <input type="number" id="totalQuotas" required min="1" max="100000" step="1" value="1000" class="field">
-                        </div>
-                        <div>
-                            <label for="quickSelectPackages" class="block text-gray-700 text-sm font-medium mb-2">Pacotes rápidos</label>
-                            <input type="text" id="quickSelectPackages" value="10, 50, 100, 500" class="field">
-                            <p class="text-gray-500 text-xs mt-1">Quantidades separadas por vírgula</p>
-                        </div>
-                    </div>
-                    <button type="submit" id="createRaffleBtn" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-lg transition-all">
-                        <i class="fas fa-plus-circle mr-2"></i>Criar Rifa
-                    </button>
-                </form>
-                <div id="raffleStatus" class="mt-4"></div>
-            </section>
-
-            <!-- Gerenciar rifas -->
-            <section class="glass rounded-2xl shadow-xl p-8">
-                <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
-                    <h2 class="text-xl font-bold text-gray-900"><i class="fas fa-cogs text-emerald-600 mr-2"></i>Gerenciar Rifas</h2>
-                    <button id="reloadRafflesBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors">
-                        <i class="fas fa-sync mr-2"></i>Atualizar
-                    </button>
-                </div>
-                <div id="rafflesList"></div>
-            </section>
-
-            <!-- Sorteio (abre pelo botão "Sortear vencedor" do card da rifa) -->
-            <section id="drawSection" class="hidden glass rounded-2xl shadow-xl p-8 scroll-mt-4">
-                <div class="flex flex-wrap gap-4 items-start justify-between mb-4">
-                    <div>
-                        <h2 class="text-xl font-bold text-gray-900"><i class="fas fa-trophy text-amber-500 mr-2"></i>Sortear vencedor</h2>
-                        <p class="text-gray-600 text-sm" id="drawTitle"></p>
-                    </div>
-                    <button id="closeDrawBtn" class="bg-gray-100 hover:bg-gray-200 text-gray-800 px-4 py-2 rounded-lg transition-colors">
-                        <i class="fas fa-times mr-2"></i>Fechar
-                    </button>
-                </div>
-                <p class="text-gray-500 text-sm mb-4">
-                    1) Digite o número sorteado e clique em <strong>Verificar</strong> para ver de quem é.
-                    2) Confira os dados e clique em <strong>Confirmar vencedor</strong>. A rifa será encerrada.
-                </p>
-                <div class="flex flex-wrap gap-2 mb-4">
-                    <input type="text" id="drawNumber" inputmode="numeric" pattern="[0-9]+" class="field flex-1 min-w-[180px] text-lg font-mono" placeholder="Número sorteado (ex.: 42)">
-                    <button type="button" id="drawCheckBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg font-medium">
-                        <i class="fas fa-search mr-2"></i>Verificar
-                    </button>
-                </div>
-                <div id="drawResult" class="mb-4"></div>
-                <button type="button" id="drawConfirmBtn" class="hidden w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-3 rounded-lg">
-                    <i class="fas fa-trophy mr-2"></i>Confirmar vencedor e encerrar a rifa
+                <button type="submit" id="loginBtn" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-lg transition-colors">
+                    <i class="fas fa-sign-in-alt mr-2"></i>Entrar
                 </button>
-            </section>
+            </form>
+            <div id="loginStatus" class="mt-4"></div>
+        </div>
+    </div>
 
-            <!-- Números dos clientes (abre pelo botão do card da rifa) -->
-            <section id="buyersSection" class="hidden glass rounded-2xl shadow-xl p-8 scroll-mt-4">
-                <div class="flex flex-wrap gap-4 items-start justify-between mb-4">
-                    <div>
-                        <h2 class="text-xl font-bold text-gray-900"><i class="fas fa-list-ol text-emerald-600 mr-2"></i>Números dos clientes</h2>
-                        <p class="text-gray-600 text-sm" id="buyersTitle"></p>
-                    </div>
-                    <button id="closeBuyersBtn" class="bg-gray-100 hover:bg-gray-200 text-gray-800 px-4 py-2 rounded-lg transition-colors">
-                        <i class="fas fa-times mr-2"></i>Fechar
-                    </button>
+    <!-- ===================== PAINEL ===================== -->
+    <div id="dashboardSection" class="hidden">
+        <!-- Fundo escuro do menu no celular -->
+        <div id="sidebarOverlay" class="hidden fixed inset-0 bg-black/40 z-30 lg:hidden"></div>
+
+        <!-- Menu lateral -->
+        <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-gray-200 flex flex-col -translate-x-full lg:translate-x-0 transition-transform duration-200">
+            <div class="h-16 flex items-center gap-3 px-5 border-b border-gray-100">
+                <span class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow"><i class="fas fa-ticket-alt"></i></span>
+                <span class="text-xl font-extrabold text-gray-900 tracking-tight">Raffle<span class="text-emerald-600">Hub</span></span>
+            </div>
+            <nav id="sideNav" class="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Menu do painel">
+                <a href="#/visao-geral" data-nav="visao-geral" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-th-large w-5 text-center"></i><span class="flex-1">Visão geral</span></a>
+                <a href="#/rifas" data-nav="rifas" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-ticket-alt w-5 text-center"></i><span class="flex-1">Rifas</span></a>
+                <a href="#/numeros" data-nav="numeros" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-search w-5 text-center"></i><span class="flex-1">Buscar número</span></a>
+                <a href="#/trocas" data-nav="trocas" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-exchange-alt w-5 text-center"></i><span class="flex-1">Trocas</span></a>
+                <a href="#/clientes" data-nav="clientes" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-users w-5 text-center"></i><span class="flex-1">Clientes</span></a>
+                <a href="#/atendimento" data-nav="atendimento" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-headset w-5 text-center"></i><span class="flex-1">Atendimento</span><span id="navBadgeSupport" class="hidden text-xs font-bold bg-amber-100 text-amber-800 rounded-full px-2 py-0.5"></span></a>
+                <a href="#/reembolsos" data-nav="reembolsos" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-undo-alt w-5 text-center"></i><span class="flex-1">Reembolsos</span><span id="navBadgeRefunds" class="hidden text-xs font-bold bg-red-100 text-red-700 rounded-full px-2 py-0.5"></span></a>
+                <a href="#/configuracoes" data-nav="configuracoes" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-cog w-5 text-center"></i><span class="flex-1">Configurações</span></a>
+            </nav>
+            <div class="border-t border-gray-100 p-3">
+                <div id="userBox" class="hidden px-3 pb-2">
+                    <p class="text-xs text-gray-500">Conectado como</p>
+                    <p class="text-sm font-semibold text-gray-900 truncate" id="userName"></p>
                 </div>
-                <div id="buyersSummary" class="flex flex-wrap gap-2 text-sm mb-4"></div>
-                <input type="search" id="buyersSearch" class="field mb-4" placeholder="Buscar por número (ex.: 42), nome, e-mail ou telefone">
-                <div id="buyersList" class="space-y-3"></div>
-            </section>
+                <button id="logoutBtn" type="button" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-600 hover:bg-red-50 hover:text-red-600">
+                    <i class="fas fa-sign-out-alt w-5 text-center"></i>Sair da conta
+                </button>
+            </div>
+        </aside>
 
-            <!-- Trocar cota -->
-            <section class="glass rounded-2xl shadow-xl p-8">
-                <h2 class="text-xl font-bold text-gray-900 mb-2"><i class="fas fa-exchange-alt text-blue-600 mr-2"></i>Trocar Números entre Clientes (1 por 1)</h2>
-                <p class="text-gray-500 text-sm mb-6">
-                    O número do cliente A vai para o cliente B e o número do cliente B vai para o cliente A.
-                    Cada um continua com a mesma quantidade de cotas. Só números já pagos podem ser trocados.
-                    Os IDs aparecem nas listas de rifas e de clientes (clique para copiar).
-                </p>
-                <form id="swapQuotaForm" class="space-y-4">
-                    <div>
-                        <label for="swapRaffleId" class="block text-gray-700 text-sm font-medium mb-2">ID da rifa</label>
-                        <input type="text" id="swapRaffleId" required class="field font-mono">
-                    </div>
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div class="border border-gray-200 rounded-xl p-4 space-y-3">
-                            <p class="font-semibold text-gray-900">Cliente A</p>
-                            <div>
-                                <label for="userAId" class="block text-gray-700 text-sm font-medium mb-2">ID do cliente A</label>
-                                <input type="text" id="userAId" required class="field font-mono">
-                            </div>
-                            <div>
-                                <label for="numberA" class="block text-gray-700 text-sm font-medium mb-2">Número que o cliente A entrega</label>
-                                <input type="text" id="numberA" required inputmode="numeric" pattern="[0-9]+" class="field" placeholder="Ex.: 42">
-                            </div>
-                        </div>
-                        <div class="border border-gray-200 rounded-xl p-4 space-y-3">
-                            <p class="font-semibold text-gray-900">Cliente B</p>
-                            <div>
-                                <label for="userBId" class="block text-gray-700 text-sm font-medium mb-2">ID do cliente B</label>
-                                <input type="text" id="userBId" required class="field font-mono">
-                            </div>
-                            <div>
-                                <label for="numberB" class="block text-gray-700 text-sm font-medium mb-2">Número que o cliente B entrega</label>
-                                <input type="text" id="numberB" required inputmode="numeric" pattern="[0-9]+" class="field" placeholder="Ex.: 77">
-                            </div>
-                        </div>
-                    </div>
-                    <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg transition-all">
-                        <i class="fas fa-exchange-alt mr-2"></i>Trocar Números
+        <!-- Área principal -->
+        <div class="lg:pl-64 min-h-screen flex flex-col">
+            <header class="sticky top-0 z-20 h-16 bg-white/95 backdrop-blur border-b border-gray-200 flex items-center gap-3 px-4 lg:px-8">
+                <button id="menuBtn" type="button" class="lg:hidden w-10 h-10 rounded-lg hover:bg-gray-100 text-gray-700" aria-label="Abrir menu"><i class="fas fa-bars"></i></button>
+                <div class="flex-1"></div>
+                <!-- Notificações: vendas, estornos, reembolsos e atendimento -->
+                <div class="relative">
+                    <button id="bellBtn" type="button" class="relative w-10 h-10 rounded-full hover:bg-gray-100 text-gray-600 flex items-center justify-center" aria-label="Notificações" aria-haspopup="true" aria-expanded="false">
+                        <i class="far fa-bell text-lg"></i>
+                        <span id="bellBadge" class="hidden absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center"></span>
                     </button>
-                </form>
-                <div id="swapStatus" class="mt-4"></div>
+                    <div id="notifPanel" class="hidden absolute right-0 mt-2 w-[22rem] max-w-[calc(100vw-2rem)] bg-white border border-gray-200 rounded-2xl shadow-xl z-50 overflow-hidden">
+                        <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+                            <p class="font-bold text-gray-900">Notificações</p>
+                            <button id="notifReadAll" type="button" class="text-xs font-semibold text-emerald-700 hover:text-emerald-800">Marcar todas como lidas</button>
+                        </div>
+                        <div id="notifList" class="max-h-[420px] overflow-y-auto divide-y divide-gray-100"></div>
+                    </div>
+                </div>
+                <a id="userInitials" href="#/configuracoes" class="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 hover:ring-2 hover:ring-emerald-300 font-bold flex items-center justify-center text-sm" title="Configurações">—</a>
+            </header>
 
-                <div class="mt-8">
-                    <h3 class="font-semibold text-gray-900 mb-3"><i class="fas fa-history text-gray-500 mr-2"></i>Histórico de trocas</h3>
+            <main class="flex-1 p-4 lg:p-8 space-y-6 max-w-7xl w-full">
+                <div>
+                    <h1 id="pageTitle" class="text-2xl lg:text-3xl font-extrabold text-gray-900">Visão geral</h1>
+                    <p id="pageSubtitle" class="text-gray-500">O resumo das vendas e do atendimento, em tempo real.</p>
+                </div>
+
+                <!-- Aviso: 2FA obrigatório ainda não ativado -->
+                <div id="twoFactorRequired" class="hidden p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
+                    <strong><i class="fas fa-shield-alt mr-2"></i>Obrigatório:</strong> ative a verificação em duas etapas (abaixo) para liberar o painel.
+                </div>
+
+                <!-- ============ VISÃO GERAL ============ -->
+                <section data-page="visao-geral" class="space-y-6">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                        <div class="glass rounded-2xl p-5">
+                            <div class="flex justify-between items-start">
+                                <div><p class="text-xs font-bold tracking-wider text-gray-500 uppercase">Vendas hoje</p>
+                                    <p id="kpiOrders" class="text-3xl font-extrabold text-gray-900 mt-1">—</p><p class="text-sm text-gray-500">pedidos pagos</p></div>
+                                <span class="w-11 h-11 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center"><i class="fas fa-shopping-cart"></i></span>
+                            </div>
+                            <p id="kpiOrdersDelta" class="text-sm mt-3"></p>
+                        </div>
+                        <div class="glass rounded-2xl p-5">
+                            <div class="flex justify-between items-start">
+                                <div><p class="text-xs font-bold tracking-wider text-gray-500 uppercase">Faturamento</p>
+                                    <p id="kpiRevenue" class="text-3xl font-extrabold text-gray-900 mt-1">—</p><p class="text-sm text-gray-500">hoje</p></div>
+                                <span class="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center"><i class="fas fa-dollar-sign"></i></span>
+                            </div>
+                            <p id="kpiRevenueDelta" class="text-sm mt-3"></p>
+                        </div>
+                        <div class="glass rounded-2xl p-5">
+                            <div class="flex justify-between items-start">
+                                <div><p class="text-xs font-bold tracking-wider text-gray-500 uppercase">Ticket médio</p>
+                                    <p id="kpiTicket" class="text-3xl font-extrabold text-gray-900 mt-1">—</p><p class="text-sm text-gray-500">por pedido hoje</p></div>
+                                <span class="w-11 h-11 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center"><i class="fas fa-receipt"></i></span>
+                            </div>
+                            <p id="kpiTicketDelta" class="text-sm mt-3"></p>
+                        </div>
+                        <div class="glass rounded-2xl p-5">
+                            <div class="flex justify-between items-start">
+                                <div><p class="text-xs font-bold tracking-wider text-gray-500 uppercase">Clientes na base</p>
+                                    <p id="statUsers" class="text-3xl font-extrabold text-gray-900 mt-1">—</p><p class="text-sm text-gray-500">no total</p></div>
+                                <span class="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center"><i class="fas fa-user-plus"></i></span>
+                            </div>
+                            <p id="kpiNewCustomers" class="text-sm mt-3 text-gray-500"></p>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                        <div class="glass rounded-2xl p-6 lg:col-span-2">
+                            <div class="flex justify-between items-start mb-6">
+                                <div><h2 class="font-bold text-gray-900">Receita da semana</h2><p class="text-sm text-gray-500">Últimos 7 dias (PIX pagos)</p></div>
+                                <p id="weekRevenue" class="text-2xl font-extrabold text-gray-900">—</p>
+                            </div>
+                            <div id="weekChart" class="h-48 flex items-end gap-2 sm:gap-3"></div>
+                        </div>
+                        <div class="glass rounded-2xl p-6">
+                            <h2 class="font-bold text-gray-900">Pendências</h2>
+                            <p class="text-sm text-gray-500 mb-4">O que precisa da sua atenção</p>
+                            <div class="grid grid-cols-3 gap-2 text-center">
+                                <a href="#/atendimento" class="rounded-xl p-3 bg-amber-50 border border-amber-200 hover:ring-2 hover:ring-amber-300">
+                                    <i class="fas fa-headset text-amber-600"></i><p id="statTickets" class="text-2xl font-extrabold text-amber-700">—</p><p class="text-xs text-amber-800">Dúvidas</p></a>
+                                <a href="#/reembolsos" class="rounded-xl p-3 bg-red-50 border border-red-200 hover:ring-2 hover:ring-red-300">
+                                    <i class="fas fa-undo-alt text-red-600"></i><p id="statRefunds" class="text-2xl font-extrabold text-red-700">—</p><p class="text-xs text-red-800">Reembolsos</p></a>
+                                <div class="rounded-xl p-3 bg-sky-50 border border-sky-200" title="PIX gerados e ainda dentro do prazo de pagamento">
+                                    <i class="fas fa-clock text-sky-600"></i><p id="statPending" class="text-2xl font-extrabold text-sky-700">—</p><p class="text-xs text-sky-800">PIX em aberto</p></div>
+                            </div>
+                            <div class="mt-5 space-y-2 text-sm">
+                                <div class="flex justify-between"><span class="text-gray-500">Cotas vendidas / total</span><strong id="statQuotas" class="text-gray-900">—</strong></div>
+                                <div class="flex justify-between"><span class="text-gray-500">Rifas ativas / total</span><strong id="statRaffles" class="text-gray-900">—</strong></div>
+                                <div class="flex justify-between"><span class="text-gray-500">Faturamento total</span><strong id="statTotalRevenue" class="text-gray-900">—</strong></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="glass rounded-2xl p-6">
+                        <div class="flex justify-between items-center mb-4">
+                            <div><h2 class="font-bold text-gray-900">Rifas em andamento</h2><p class="text-sm text-gray-500">Progresso de vendas</p></div>
+                            <a href="#/rifas" class="text-sm font-semibold text-emerald-700 hover:text-emerald-800">Ver todas <i class="fas fa-chevron-right ml-1 text-xs"></i></a>
+                        </div>
+                        <div id="overviewRaffles" class="space-y-4"></div>
+                    </div>
+                </section>
+
+                <!-- ============ RIFAS ============ -->
+                <section data-page="rifas" class="glass rounded-2xl p-6 lg:p-8">
+                    <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
+                        <h2 class="text-xl font-bold text-gray-900"><i class="fas fa-cogs text-emerald-600 mr-2"></i>Gerenciar rifas</h2>
+                        <div class="flex gap-2">
+                            <button id="toggleCreateBtn" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg"><i class="fas fa-plus mr-2"></i>Nova rifa</button>
+                            <button id="reloadRafflesBtn" type="button" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg"><i class="fas fa-sync mr-2"></i>Atualizar</button>
+                        </div>
+                    </div>
+                    <div id="rafflesList"></div>
+                </section>
+
+                <section id="createRaffleSection" data-page="rifas" data-optional="1" class="hidden glass rounded-2xl p-6 lg:p-8 scroll-mt-20">
+                    <div class="flex justify-between items-start mb-6">
+                        <h2 class="text-xl font-bold text-gray-900"><i class="fas fa-plus-circle text-emerald-600 mr-2"></i>Criar nova rifa</h2>
+                        <button id="closeCreateBtn" type="button" class="bg-gray-100 hover:bg-gray-200 text-gray-800 px-4 py-2 rounded-lg"><i class="fas fa-times mr-2"></i>Fechar</button>
+                    </div>
+                    <form id="createRaffleForm" class="space-y-4">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label for="raffleTitle" class="block text-gray-700 text-sm font-medium mb-2">Título da rifa</label>
+                                <input type="text" id="raffleTitle" required maxlength="150" class="field" placeholder="Ex.: Rifa de um iPhone">
+                            </div>
+                            <div>
+                                <label for="raffleImage" class="block text-gray-700 text-sm font-medium mb-2">Imagem (opcional, até 10MB)</label>
+                                <input type="file" id="raffleImage" accept="image/jpeg,image/png,image/gif,image/webp" class="field text-gray-600">
+                            </div>
+                        </div>
+                        <div>
+                            <label for="raffleDescription" class="block text-gray-700 text-sm font-medium mb-2">Descrição (opcional)</label>
+                            <textarea id="raffleDescription" rows="2" maxlength="1000" class="field" placeholder="Detalhes do prêmio, data do sorteio..."></textarea>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div>
+                                <label for="pricePerQuota" class="block text-gray-700 text-sm font-medium mb-2">Preço por cota (R$)</label>
+                                <input type="number" id="pricePerQuota" required min="0.01" step="0.01" value="10.00" class="field">
+                            </div>
+                            <div>
+                                <label for="totalQuotas" class="block text-gray-700 text-sm font-medium mb-2">Total de cotas</label>
+                                <input type="number" id="totalQuotas" required min="1" max="100000" step="1" value="1000" class="field">
+                            </div>
+                            <div>
+                                <label for="quickSelectPackages" class="block text-gray-700 text-sm font-medium mb-2">Pacotes rápidos</label>
+                                <input type="text" id="quickSelectPackages" value="10, 50, 100, 500" class="field">
+                                <p class="text-gray-500 text-xs mt-1">Quantidades separadas por vírgula</p>
+                            </div>
+                        </div>
+                        <button type="submit" id="createRaffleBtn" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-lg transition-all">
+                            <i class="fas fa-plus-circle mr-2"></i>Criar Rifa
+                        </button>
+                    </form>
+                    <div id="raffleStatus" class="mt-4"></div>
+                </section>
+
+                <!-- Sorteio (abre pelo botão "Sortear vencedor" do card da rifa) -->
+                <section id="drawSection" data-page="rifas" data-optional="1" class="hidden glass rounded-2xl p-6 lg:p-8 scroll-mt-20">
+                    <div class="flex flex-wrap gap-4 items-start justify-between mb-4">
+                        <div>
+                            <h2 class="text-xl font-bold text-gray-900"><i class="fas fa-trophy text-amber-500 mr-2"></i>Sortear vencedor</h2>
+                            <p class="text-gray-600 text-sm" id="drawTitle"></p>
+                        </div>
+                        <button id="closeDrawBtn" type="button" class="bg-gray-100 hover:bg-gray-200 text-gray-800 px-4 py-2 rounded-lg transition-colors">
+                            <i class="fas fa-times mr-2"></i>Fechar
+                        </button>
+                    </div>
+                    <p class="text-gray-500 text-sm mb-4">
+                        0) <strong>Antes</strong> de o resultado ser divulgado, desative a rifa (encerra as vendas).
+                        1) Digite o número sorteado e clique em <strong>Verificar</strong> para ver de quem é.
+                        2) Informe a origem do resultado, confira os dados e clique em <strong>Confirmar vencedor</strong>. A rifa será encerrada.
+                        Toda verificação fica registrada na auditoria.
+                    </p>
+                    <div class="flex flex-wrap gap-2 mb-4">
+                        <input type="text" id="drawNumber" inputmode="numeric" autocomplete="off" class="field flex-1 min-w-[180px] text-lg font-mono" placeholder="Número sorteado (ex.: 42)">
+                        <button type="button" id="drawCheckBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg font-medium">
+                            <i class="fas fa-search mr-2"></i>Verificar
+                        </button>
+                    </div>
+                    <div id="drawResult" class="mb-4"></div>
+                    <div id="drawReferenceBox" class="hidden mb-4">
+                        <label for="drawReference" class="block text-gray-700 text-sm font-medium mb-2">Origem do resultado (aparece publicamente nos Resultados)</label>
+                        <input type="text" id="drawReference" maxlength="200" class="field" placeholder="Ex.: Loteria Federal, concurso 5912, 29/11/2026, 1º prêmio">
+                    </div>
+                    <button type="button" id="drawConfirmBtn" class="hidden w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-3 rounded-lg">
+                        <i class="fas fa-trophy mr-2"></i>Confirmar vencedor e encerrar a rifa
+                    </button>
+                </section>
+
+                <!-- Números dos clientes (abre pelo botão do card da rifa) -->
+                <section id="buyersSection" data-page="rifas" data-optional="1" class="hidden glass rounded-2xl p-6 lg:p-8 scroll-mt-20">
+                    <div class="flex flex-wrap gap-4 items-start justify-between mb-4">
+                        <div>
+                            <h2 class="text-xl font-bold text-gray-900"><i class="fas fa-list-ol text-emerald-600 mr-2"></i>Números dos clientes</h2>
+                            <p class="text-gray-600 text-sm" id="buyersTitle"></p>
+                        </div>
+                        <button id="closeBuyersBtn" type="button" class="bg-gray-100 hover:bg-gray-200 text-gray-800 px-4 py-2 rounded-lg transition-colors">
+                            <i class="fas fa-times mr-2"></i>Fechar
+                        </button>
+                    </div>
+                    <div id="buyersSummary" class="flex flex-wrap gap-2 text-sm mb-4"></div>
+                    <input type="search" id="buyersSearch" class="field mb-4" placeholder="Buscar por número (ex.: 42), nome, e-mail ou telefone (com DDD)">
+                    <div id="buyersList" class="space-y-3"></div>
+                </section>
+
+                <!-- ============ BUSCAR NÚMERO ============ -->
+                <section data-page="numeros" class="glass rounded-2xl p-6 lg:p-8">
+                    <p class="text-gray-500 text-sm mb-6">Cole ou digite o número (ex.: 42, 0042 ou Nº 42) e veja de quem ele é. Sem escolher rifa, a busca procura em todas. O número sorteado aparece em <strong class="text-amber-600">dourado</strong>. Cada busca fica registrada na auditoria.</p>
+                    <form id="numberLookupForm" class="flex flex-wrap gap-2">
+                        <select id="lookupRaffle" required class="field flex-1 min-w-[220px]">
+                            <option value="">Carregando rifas...</option>
+                        </select>
+                        <input type="text" id="lookupNumber" required inputmode="numeric" autocomplete="off" class="field w-44 font-mono text-lg" placeholder="Cole ou digite o nº">
+                        <button type="submit" id="lookupBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg font-medium">
+                            <i class="fas fa-search mr-2"></i>Buscar
+                        </button>
+                    </form>
+                    <div id="lookupResult" class="mt-4"></div>
+                </section>
+
+                <!-- ============ TROCAS ============ -->
+                <section data-page="trocas" class="glass rounded-2xl p-6 lg:p-8">
+                    <h2 class="text-xl font-bold text-gray-900 mb-2"><i class="fas fa-exchange-alt text-blue-600 mr-2"></i>Trocar números entre clientes (1 por 1)</h2>
+                    <p class="text-gray-500 text-sm mb-6">
+                        O número do cliente A vai para o cliente B e o número do cliente B vai para o cliente A.
+                        Cada um continua com a mesma quantidade de cotas. Só números já pagos podem ser trocados,
+                        e só enquanto a rifa está ATIVA (depois de encerrar as vendas, trocas ficam bloqueadas).
+                        Os IDs aparecem nas listas de rifas, clientes e na busca de número (clique para copiar).
+                    </p>
+                    <form id="swapQuotaForm" class="space-y-4">
+                        <div>
+                            <label for="swapRaffleId" class="block text-gray-700 text-sm font-medium mb-2">ID da rifa</label>
+                            <input type="text" id="swapRaffleId" required class="field font-mono">
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div class="border border-gray-200 rounded-xl p-4 space-y-3">
+                                <p class="font-semibold text-gray-900">Cliente A</p>
+                                <div>
+                                    <label for="userAId" class="block text-gray-700 text-sm font-medium mb-2">ID do cliente A</label>
+                                    <input type="text" id="userAId" required class="field font-mono">
+                                </div>
+                                <div>
+                                    <label for="numberA" class="block text-gray-700 text-sm font-medium mb-2">Número que o cliente A entrega</label>
+                                    <input type="text" id="numberA" required inputmode="numeric" pattern="[0-9]+" class="field" placeholder="Ex.: 42">
+                                </div>
+                            </div>
+                            <div class="border border-gray-200 rounded-xl p-4 space-y-3">
+                                <p class="font-semibold text-gray-900">Cliente B</p>
+                                <div>
+                                    <label for="userBId" class="block text-gray-700 text-sm font-medium mb-2">ID do cliente B</label>
+                                    <input type="text" id="userBId" required class="field font-mono">
+                                </div>
+                                <div>
+                                    <label for="numberB" class="block text-gray-700 text-sm font-medium mb-2">Número que o cliente B entrega</label>
+                                    <input type="text" id="numberB" required inputmode="numeric" pattern="[0-9]+" class="field" placeholder="Ex.: 77">
+                                </div>
+                            </div>
+                        </div>
+                        <div>
+                            <label for="swapReason" class="block text-gray-700 text-sm font-medium mb-2">Motivo da troca (fica no histórico)</label>
+                            <input type="text" id="swapReason" required minlength="5" maxlength="300" class="field" placeholder="Ex.: pedido dos dois clientes por WhatsApp em 30/11">
+                        </div>
+                        <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg transition-all">
+                            <i class="fas fa-exchange-alt mr-2"></i>Trocar Números
+                        </button>
+                    </form>
+                    <div id="swapStatus" class="mt-4"></div>
+                </section>
+                <section data-page="trocas" class="glass rounded-2xl p-6 lg:p-8">
+                    <h3 class="font-bold text-gray-900 mb-3"><i class="fas fa-history text-gray-500 mr-2"></i>Histórico de trocas</h3>
                     <div id="swapsList" class="space-y-2"></div>
-                </div>
-            </section>
+                </section>
 
-            <!-- Clientes -->
-            <section class="glass rounded-2xl shadow-xl p-8">
-                <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
-                    <h2 class="text-xl font-bold text-gray-900"><i class="fas fa-users text-blue-600 mr-2"></i>Clientes Cadastrados</h2>
-                    <div class="flex gap-2">
-                        <button id="exportLeadsBtn" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg transition-colors">
-                            <i class="fas fa-download mr-2"></i>Exportar CSV
-                        </button>
-                        <button id="reloadLeadsBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors">
-                            <i class="fas fa-sync mr-2"></i>Atualizar
-                        </button>
+                <!-- ============ CLIENTES ============ -->
+                <section data-page="clientes" class="glass rounded-2xl p-6 lg:p-8">
+                    <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
+                        <h2 class="text-xl font-bold text-gray-900"><i class="fas fa-users text-blue-600 mr-2"></i>Clientes cadastrados</h2>
+                        <div class="flex gap-2">
+                            <button id="exportLeadsBtn" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg transition-colors">
+                                <i class="fas fa-download mr-2"></i>Exportar CSV
+                            </button>
+                            <button id="reloadLeadsBtn" type="button" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors">
+                                <i class="fas fa-sync mr-2"></i>Atualizar
+                            </button>
+                        </div>
                     </div>
-                </div>
-                <input type="search" id="leadsSearch" class="field mb-4" placeholder="Buscar cliente por nome, e-mail, telefone ou código (LED-000123)">
-                <div id="leadsList"></div>
-                <div id="leadsPager" class="flex flex-wrap items-center justify-center gap-3 mt-4"></div>
-            </section>
+                    <input type="search" id="leadsSearch" class="field mb-4" placeholder="Buscar cliente por nome, e-mail, telefone ou código (LED-000123)">
+                    <div id="leadsList"></div>
+                    <div id="leadsPager" class="flex flex-wrap items-center justify-center gap-3 mt-4"></div>
+                </section>
+
+                <!-- ============ ATENDIMENTO ============ -->
+                <section id="supportSection" data-page="atendimento" class="glass rounded-2xl p-6 lg:p-8">
+                    <div class="flex flex-wrap gap-4 items-start justify-between mb-2">
+                        <p class="text-gray-500 text-sm flex-1 min-w-[240px]">Mensagens enviadas pelo "Fale conosco" do site. A resposta aparece para o cliente no site (protocolo e código, ou em "Minhas mensagens"). Também dá para chamar no WhatsApp ou por e-mail.</p>
+                        <button type="button" id="reloadSupportBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg"><i class="fas fa-sync-alt mr-2"></i>Atualizar</button>
+                    </div>
+                    <div class="flex flex-wrap gap-2 my-4" id="supportTabs">
+                        <button type="button" data-status="aberto" class="support-tab px-3 py-1.5 rounded-lg text-sm font-semibold">Abertas <span data-count="aberto">0</span></button>
+                        <button type="button" data-status="respondido" class="support-tab px-3 py-1.5 rounded-lg text-sm font-semibold">Respondidas <span data-count="respondido">0</span></button>
+                        <button type="button" data-status="fechado" class="support-tab px-3 py-1.5 rounded-lg text-sm font-semibold">Encerradas <span data-count="fechado">0</span></button>
+                        <button type="button" data-status="" class="support-tab px-3 py-1.5 rounded-lg text-sm font-semibold">Todas</button>
+                        <input type="search" id="supportSearch" class="field flex-1 min-w-[200px]" placeholder="Buscar por protocolo, nome, e-mail ou telefone">
+                    </div>
+                    <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
+                        <div class="lg:col-span-2">
+                            <div id="supportList" class="space-y-2 max-h-[560px] overflow-y-auto pr-1"></div>
+                            <div id="supportPager" class="flex justify-between items-center mt-3 text-sm"></div>
+                        </div>
+                        <div class="lg:col-span-3">
+                            <div id="supportDetail" class="bg-white border border-gray-200 rounded-xl p-5 min-h-[200px]">
+                                <p class="text-gray-500 text-sm">Selecione uma mensagem para ver a conversa e responder.</p>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ============ REEMBOLSOS ============ -->
+                <section id="refundsSection" data-page="reembolsos" class="glass rounded-2xl p-6 lg:p-8">
+                    <p class="text-sm text-gray-600 mb-4">O PIX foi pago depois que a reserva expirou e a rifa já não tinha cotas livres (ou as vendas já estavam encerradas). Devolva ao cliente o valor indicado.</p>
+                    <div id="refundsList" class="space-y-2"></div>
+                </section>
+
+                <!-- ============ CONFIGURAÇÕES ============ -->
+                <section id="securitySection" data-page="configuracoes" class="glass rounded-2xl p-6 lg:p-8">
+                    <h2 class="text-xl font-bold text-gray-900 mb-2"><i class="fas fa-shield-alt text-emerald-600 mr-2"></i>Segurança da conta</h2>
+                    <p class="text-gray-500 text-sm mb-6">Com a verificação em duas etapas, além da senha é preciso um código que muda a cada 30 segundos no seu celular (Google Authenticator, Microsoft Authenticator ou Authy). Mesmo que alguém descubra sua senha, não consegue entrar.</p>
+                    <div id="twoFactorBox"></div>
+                    <div id="twoFactorStatus" class="mt-4"></div>
+                </section>
+                <section data-page="configuracoes" class="glass rounded-2xl p-6 lg:p-8">
+                    <h2 class="text-xl font-bold text-gray-900 mb-2"><i class="fas fa-palette text-emerald-600 mr-2"></i>Logo do site</h2>
+                    <p class="text-gray-500 text-sm mb-6">A logo aparece no cabeçalho do site. Recomendado: PNG com fundo transparente, ~400 × 120 px (JPG, PNG, WEBP ou GIF, até 10MB).</p>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+                        <div id="logoPreview" class="w-full h-28 rounded-lg bg-gray-100 flex items-center justify-center p-3"></div>
+                        <div class="flex flex-wrap gap-2">
+                            <input type="file" id="logoFile" accept="image/jpeg,image/png,image/gif,image/webp" class="field flex-1 min-w-[200px] text-gray-600">
+                            <button type="button" data-kind="logo" data-action="upload-brand" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg"><i class="fas fa-upload mr-2"></i>Enviar</button>
+                            <button type="button" data-kind="logo" data-action="remove-brand" class="bg-gray-100 hover:bg-gray-200 text-gray-800 px-4 py-2 rounded-lg">Remover</button>
+                        </div>
+                    </div>
+                    <div id="brandStatus" class="mt-4"></div>
+                </section>
+            </main>
         </div>
     </div>
 

@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
-import CopyIcon from './icons/CopyIcon';
 import SpinnerIcon from './icons/SpinnerIcon';
-import { apiRequest, getErrorMessage } from '../services/api';
+import { apiRequest, getErrorMessage, ApiError } from '../services/api';
 import RaffleService from '../services/raffleService';
+import ReservedNumberSwap from './ReservedNumberSwap';
+import PixBox from './PixBox';
 
 interface OrderResponse {
   success: boolean;
@@ -17,6 +17,16 @@ interface OrderResponse {
   reservationMinutes?: number;
 }
 
+// GET /api/payment/orders/:id
+interface MyOrder {
+  orderId: string;
+  status: 'pending' | 'paid' | 'expired' | 'cancelled' | 'refunded';
+  numbers: string[];
+  replacedNumbers: string[];
+  shortfall: number;
+  totalAmount: number;
+}
+
 interface PaymentPageProps {
   raffleId: string;
   raffleTitle: string;
@@ -27,16 +37,30 @@ interface PaymentPageProps {
   onGoToMyNumbers: () => void;
 }
 
-type Status = 'CREATING' | 'AWAITING_PAYMENT' | 'ERROR';
+type Status = 'CREATING' | 'NEED_CPF' | 'AWAITING_PAYMENT' | 'PAID' | 'CLOSED' | 'ERROR';
 
-// O gateway pode devolver a imagem do QR em base64 (com ou sem prefixo data:).
-// Se não devolver, o QR é gerado AQUI no navegador — o código PIX do cliente
-// nunca é enviado a serviços de terceiros.
-const gatewayQr = (order: OrderResponse): string | null => {
-  const qr = order.pixQRCode;
-  if (qr && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(qr)) return qr;
-  if (qr && /^[A-Za-z0-9+/=]{100,}$/.test(qr)) return `data:image/png;base64,${qr}`;
-  return null;
+// Intervalo da consulta "o pagamento já caiu?"
+const POLL_MS = 5000;
+
+// "12345678909" → "123.456.789-09" (enquanto digita)
+const formatCpf = (value: string): string => {
+  const d = value.replace(/\D/g, '').slice(0, 11);
+  return d
+    .replace(/^(\d{3})(\d)/, '$1.$2')
+    .replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3')
+    .replace(/\.(\d{3})(\d{1,2})$/, '.$1-$2');
+};
+
+const isValidCpf = (value: string): boolean => {
+  const cpf = value.replace(/\D/g, '');
+  if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
+  const digit = (len: number) => {
+    let sum = 0;
+    for (let i = 0; i < len; i += 1) sum += Number(cpf[i]) * (len + 1 - i);
+    const rest = (sum * 10) % 11;
+    return rest === 10 ? 0 : rest;
+  };
+  return digit(9) === Number(cpf[9]) && digit(10) === Number(cpf[10]);
 };
 
 const PaymentPage: React.FC<PaymentPageProps> = ({
@@ -44,56 +68,72 @@ const PaymentPage: React.FC<PaymentPageProps> = ({
 }) => {
   const [status, setStatus] = useState<Status>('CREATING');
   const [order, setOrder] = useState<OrderResponse | null>(null);
+  const [result, setResult] = useState<MyOrder | null>(null);
   const [error, setError] = useState('');
-  const [copied, setCopied] = useState(false);
-  const [qrSrc, setQrSrc] = useState<string | null>(null);
+  const [cpf, setCpf] = useState('');
+  const [cpfError, setCpfError] = useState('');
   // Evita criar o pedido (e reservar cotas) duas vezes — o StrictMode do React
   // executa os efeitos em dobro no modo de desenvolvimento.
   const requested = useRef(false);
 
-  useEffect(() => {
-    if (requested.current) return;
-    requested.current = true;
-
+  // O CPF só é enviado na primeira compra (o banco exige); depois fica no cadastro.
+  const createOrder = (typedCpf?: string) => {
+    setStatus('CREATING');
     apiRequest<OrderResponse>('/payment/create-order', {
       method: 'POST',
       token: authToken,
-      body: { raffleId, quantity },
+      body: typedCpf ? { raffleId, quantity, cpf: typedCpf } : { raffleId, quantity },
     })
       .then((data) => {
         setOrder(data);
         setStatus('AWAITING_PAYMENT');
       })
       .catch((err) => {
+        if (err instanceof ApiError && err.data?.code === 'CPF_REQUIRED') {
+          setStatus('NEED_CPF');
+          return;
+        }
+        if (typedCpf && err instanceof ApiError && err.status === 400) {
+          setCpfError(getErrorMessage(err, 'CPF inválido.'));
+          setStatus('NEED_CPF');
+          return;
+        }
         setError(getErrorMessage(err, 'Falha ao criar o pedido de pagamento.'));
         setStatus('ERROR');
       });
-  }, [authToken, raffleId, quantity]);
+  };
 
   useEffect(() => {
-    if (!order) return;
-    const fromGateway = gatewayQr(order);
-    if (fromGateway) {
-      setQrSrc(fromGateway);
+    if (requested.current) return;
+    requested.current = true;
+    createOrder();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authToken, raffleId, quantity]);
+
+  const submitCpf = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValidCpf(cpf)) {
+      setCpfError('CPF inválido. Confira os números digitados.');
       return;
     }
-    let cancelled = false;
-    QRCode.toDataURL(order.pixCopyPaste, { width: 200, margin: 1, errorCorrectionLevel: 'M' })
-      .then((url) => { if (!cancelled) setQrSrc(url); })
-      .catch(() => { if (!cancelled) setQrSrc(null); });
-    return () => { cancelled = true; };
-  }, [order]);
-
-  const handleCopy = async () => {
-    if (!order) return;
-    try {
-      await navigator.clipboard.writeText(order.pixCopyPaste);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // clipboard indisponível: o usuário ainda pode copiar manualmente do campo
-    }
+    setCpfError('');
+    createOrder(cpf.replace(/\D/g, ''));
   };
+
+  // Enquanto aguarda: consulta o pedido. Pagou → tela de confirmação sozinha.
+  useEffect(() => {
+    if (status !== 'AWAITING_PAYMENT' || !order) return undefined;
+    let cancelled = false;
+    const check = () => apiRequest<{ success: boolean; data: MyOrder }>(`/payment/orders/${order.orderId}`, { token: authToken })
+      .then(({ data }) => {
+        if (cancelled || data.status === 'pending') return;
+        setResult(data);
+        setStatus(data.status === 'paid' ? 'PAID' : 'CLOSED');
+      })
+      .catch(() => { /* falha momentânea de rede: tenta de novo no próximo ciclo */ });
+    const timer = setInterval(check, POLL_MS);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [status, order, authToken]);
 
   const amount = order ? order.totalAmount : totalPrice;
 
@@ -107,13 +147,85 @@ const PaymentPage: React.FC<PaymentPageProps> = ({
       );
     }
 
+    if (status === 'NEED_CPF') {
+      return (
+        <form onSubmit={submitCpf} className="text-center">
+          <h1 className="text-2xl font-extrabold text-gray-900 mb-2">Informe seu CPF</h1>
+          <p className="text-gray-600 mb-6">
+            O banco exige o CPF de quem paga o PIX. Pedimos só nesta primeira compra; ele fica guardado no seu cadastro.
+          </p>
+          <label htmlFor="cpf" className="sr-only">CPF</label>
+          <input
+            id="cpf"
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder="000.000.000-00"
+            value={cpf}
+            onChange={(e) => { setCpf(formatCpf(e.target.value)); setCpfError(''); }}
+            className="w-full border border-gray-300 rounded-xl px-4 py-3 text-lg text-center tracking-wider focus:outline-none focus:ring-2 focus:ring-emerald-500 mb-2"
+            autoFocus
+          />
+          {cpfError && <p className="text-sm text-red-600 mb-2">{cpfError}</p>}
+          <button type="submit" className="w-full btn-primary text-white py-3 px-4 rounded-xl text-lg font-semibold mt-2">
+            Gerar PIX
+          </button>
+        </form>
+      );
+    }
+
     if (status === 'ERROR' || !order) {
       return (
         <div className="text-center">
           <h1 className="text-2xl font-bold text-red-600 mb-4">Não foi possível gerar o pagamento</h1>
           <p className="text-gray-600 mb-6">{error}</p>
-          <button onClick={onBack} className="btn-primary text-white py-3 px-6 rounded-xl font-semibold">
+          <button type="button" onClick={onBack} className="btn-primary text-white py-3 px-6 rounded-xl font-semibold">
             Voltar para a rifa
+          </button>
+        </div>
+      );
+    }
+
+    if (status === 'PAID' && result) {
+      return (
+        <div className="text-center">
+          <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-emerald-100 flex items-center justify-center">
+            <i className="fa-solid fa-check text-3xl text-emerald-600"></i>
+          </div>
+          <h1 className="text-2xl font-extrabold text-gray-900 mb-2">Pagamento confirmado!</h1>
+          <p className="text-gray-600 mb-4">{raffleTitle} — seus números da sorte:</p>
+          <div className="max-h-40 overflow-y-auto flex flex-wrap justify-center gap-2 mb-4">
+            {[...result.numbers, ...result.replacedNumbers].filter((n, i, all) => all.indexOf(n) === i).map((n) => (
+              <span key={n} className="bg-emerald-600 text-white px-2 py-1 rounded text-sm font-mono font-bold">{n}</span>
+            ))}
+          </div>
+          {result.replacedNumbers.length > 0 && (
+            <p className="text-xs text-gray-500 mb-2">O pagamento chegou depois do prazo: alguns números foram substituídos por outros disponíveis.</p>
+          )}
+          {result.shortfall > 0 && (
+            <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3 mb-4">
+              {result.shortfall} cota(s) não puderam ser entregues (a rifa esgotou ou encerrou). O valor delas será devolvido.
+            </p>
+          )}
+          <button type="button" onClick={onGoToMyNumbers} className="w-full btn-primary text-white py-3 px-4 rounded-xl text-lg font-semibold">
+            Ver meus números
+          </button>
+        </div>
+      );
+    }
+
+    if (status === 'CLOSED') {
+      const messages: Record<string, string> = {
+        expired: 'O prazo para pagar este PIX acabou e os números voltaram a ficar à venda.',
+        cancelled: 'Este pedido foi cancelado (um novo pedido substitui o anterior). Se você já pagou, os números serão entregues automaticamente.',
+        refunded: 'O pagamento deste pedido foi devolvido.',
+      };
+      return (
+        <div className="text-center">
+          <h1 className="text-2xl font-bold text-gray-900 mb-4">Pedido encerrado</h1>
+          <p className="text-gray-600 mb-6">{messages[result?.status || 'expired']}</p>
+          <button type="button" onClick={onBack} className="btn-primary text-white py-3 px-6 rounded-xl font-semibold">
+            Fazer um novo pedido
           </button>
         </div>
       );
@@ -123,63 +235,40 @@ const PaymentPage: React.FC<PaymentPageProps> = ({
       <div className="text-center">
         <h1 className="text-2xl font-extrabold text-gray-900 mb-1">Pague via PIX</h1>
         <p className="text-gray-500 mb-2">{raffleTitle} — {quantity} cota{quantity > 1 ? 's' : ''}</p>
-        <p className="text-4xl font-extrabold text-emerald-600 mb-2">{RaffleService.formatPrice(amount)}</p>
-        {order.expiresAt && (
-          <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-4">
-            <i className="fa-solid fa-clock mr-2"></i>
-            Pague até {new Date(order.expiresAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
-            {order.reservationMinutes ? ` (${order.reservationMinutes} min)` : ''}. Depois disso os números voltam a ficar à venda.
-          </p>
-        )}
+        <p className="text-4xl font-extrabold text-emerald-600 mb-4">{RaffleService.formatPrice(amount)}</p>
 
-        <div className="flex justify-center my-6">
-          <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
-            {qrSrc ? (
-              <img src={qrSrc} alt="QR Code PIX" width={200} height={200} />
-            ) : (
-              <div className="w-[200px] h-[200px] flex items-center justify-center text-sm text-gray-500">Use o código abaixo</div>
-            )}
-          </div>
-        </div>
+        <PixBox pixCopyPaste={order.pixCopyPaste} pixQRCode={order.pixQRCode} expiresAt={order.expiresAt} />
 
-        <p className="text-gray-600 mb-2">Ou copie o código PIX:</p>
-        <div className="relative mb-6">
-          <input
-            type="text"
-            readOnly
-            value={order.pixCopyPaste}
-            onFocus={(e) => e.target.select()}
-            className="w-full bg-gray-50 border border-gray-300 rounded-xl text-gray-700 text-sm p-3 pr-12 truncate"
-            aria-label="Código PIX copia e cola"
-          />
-          <button
-            onClick={handleCopy}
-            className="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 hover:text-emerald-600"
-            aria-label="Copiar código PIX"
-          >
-            {copied ? <i className="fa-solid fa-check text-emerald-600"></i> : <CopyIcon />}
-          </button>
-        </div>
-
-        <div className="bg-gray-50 border border-gray-100 rounded-xl p-4 text-left text-sm text-gray-600 mb-6">
+        <div className="bg-gray-50 border border-gray-100 rounded-xl p-4 text-left text-sm text-gray-600 my-6">
           <p className="mb-2">
             Reservamos <span className="font-semibold text-gray-900">{order.reservedQuotaNumbers.length}</span> número(s) para você.
             Eles serão confirmados assim que o pagamento for compensado.
           </p>
-          <div className="max-h-28 overflow-y-auto flex flex-wrap gap-2">
+          <div className="max-h-28 overflow-y-auto flex flex-wrap gap-2 mb-3">
             {order.reservedQuotaNumbers.map((n) => (
               <span key={n} className="bg-white border border-gray-200 text-gray-700 px-2 py-1 rounded text-xs font-mono">{n}</span>
             ))}
           </div>
+          <ReservedNumberSwap
+            raffleId={raffleId}
+            reservedNumbers={order.reservedQuotaNumbers}
+            authToken={authToken}
+            onSwapped={(numbers) => setOrder((prev) => (prev ? { ...prev, reservedQuotaNumbers: numbers } : prev))}
+          />
         </div>
 
-        <button onClick={onGoToMyNumbers} className="w-full btn-primary text-white py-3 px-4 rounded-xl text-lg font-semibold">
-          Já paguei — ver meus números
+        <p className="text-sm text-gray-500 mb-4 flex items-center justify-center gap-2">
+          <SpinnerIcon className="animate-spin h-4 w-4 text-emerald-600" />
+          Aguardando a confirmação do banco — esta tela atualiza sozinha.
+        </p>
+
+        <button type="button" onClick={onGoToMyNumbers} className="w-full btn-primary text-white py-3 px-4 rounded-xl text-lg font-semibold">
+          Ver meus números
         </button>
 
         <div className="flex items-center justify-center text-xs text-gray-500 mt-4">
           <i className="fa-solid fa-lock mr-2"></i>
-          <span>A confirmação do pagamento é feita automaticamente pelo banco.</span>
+          <span>A confirmação do pagamento é feita automaticamente pelo banco. Se sair desta tela, o PIX continua em "Meus números".</span>
         </div>
       </div>
     );
@@ -187,8 +276,8 @@ const PaymentPage: React.FC<PaymentPageProps> = ({
 
   return (
     <div className="bg-white border border-gray-200 rounded-2xl shadow-xl p-8 md:p-12 w-full max-w-md mx-auto animate-fade-in mt-10">
-      {status !== 'CREATING' && (
-        <button onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">&larr; Voltar</button>
+      {status !== 'CREATING' && status !== 'PAID' && (
+        <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">&larr; Voltar</button>
       )}
       {renderContent()}
     </div>

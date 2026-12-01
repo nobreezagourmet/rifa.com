@@ -5,20 +5,29 @@ const Quota = require('../models/Quota');
 const Raffle = require('../models/Raffle');
 const User = require('../models/User');
 const Order = require('../models/Order');
-const xflowService = require('../services/xflowService');
+const alphahubService = require('../services/alphahubService');
 const { reservationMs, closeOrder, releaseOrderQuotas, RESERVATION_MINUTES } = require('../services/reservationService');
 const { assertCanOrder, MAX_QUOTAS_PER_ORDER } = require('../services/orderLimits');
+const { audit } = require('../utils/audit');
+const { normalizeCpf, isValidCpf } = require('../utils/cpf');
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
-// Verifica a assinatura HMAC do webhook da XFLOW.
-// ATENÇÃO: confirmar na documentação da XFLOW o algoritmo, o nome do header
-// e exatamente quais bytes são assinados.
-const verifyXflowSignature = (rawBody, signatureHeader, secret) => {
+// Assinatura do webhook da AlphaHub: HMAC-SHA256 (hex) do corpo BRUTO, com o
+// segredo do webhook (whsec_...). Vem em X-Webhook-Signature (ou no alias
+// X-Signature, ou em X-Hub-Signature-256 no formato "sha256=<hex>").
+const readSignature = (headers) => {
+    const direct = headers['x-webhook-signature'] || headers['x-signature'];
+    if (direct) return String(direct);
+    const hub = headers['x-hub-signature-256'];
+    return hub ? String(hub).replace(/^sha256=/i, '') : '';
+};
+
+const verifyWebhookSignature = (rawBody, signatureHeader, secret) => {
     if (!signatureHeader || !rawBody) return false;
 
     const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-    const received = Buffer.from(String(signatureHeader));
+    const received = Buffer.from(String(signatureHeader).trim().toLowerCase());
     const expectedBuf = Buffer.from(expected);
 
     // timingSafeEqual lança erro se os tamanhos forem diferentes
@@ -50,6 +59,30 @@ const createOrder = asyncHandler(async (req, res) => {
     if (!raffle || !raffle.isActive || raffle.status !== 'active') {
         res.status(404);
         throw new Error('Rifa não encontrada ou não está disponível para compra');
+    }
+
+    // O gateway exige o CPF do pagador. Ele é pedido na primeira compra e
+    // guardado no cadastro (só depois de o PIX ser gerado com ele).
+    const buyer = await User.findById(userId).select('+cpf name email phone');
+    if (!buyer) {
+        res.status(401);
+        throw new Error('Conta não encontrada');
+    }
+    let cpf = buyer.cpf || null;
+    const typedCpf = req.body.cpf !== undefined && req.body.cpf !== null && req.body.cpf !== '';
+    if (typedCpf) {
+        if (typeof req.body.cpf !== 'string' || !isValidCpf(req.body.cpf)) {
+            res.status(400);
+            throw new Error('CPF inválido. Confira os números digitados.');
+        }
+        cpf = normalizeCpf(req.body.cpf);
+    }
+    if (!cpf) {
+        return res.status(400).json({
+            success: false,
+            code: 'CPF_REQUIRED',
+            message: 'Informe seu CPF para gerar o PIX (exigência do banco).',
+        });
     }
 
     // Limites por pedido e por conta (contra robôs que reservam e não pagam)
@@ -84,6 +117,10 @@ const createOrder = asyncHandler(async (req, res) => {
         try {
             session.startTransaction();
 
+            // A rifa pode ter sido encerrada/sorteada entre a 1ª leitura e agora
+            const stillOpen = await Raffle.exists({ _id: raffle._id, isActive: true, status: 'active' }).session(session);
+            if (!stillOpen) throw httpError(409, 'As vendas desta rifa foram encerradas');
+
             // Sorteia os números entre os disponíveis (nunca em sequência)
             const availableQuotas = await Quota.aggregate([
                 { $match: { raffleId: raffle._id, status: 'available' } },
@@ -97,7 +134,7 @@ const createOrder = asyncHandler(async (req, res) => {
 
             const result = await Quota.updateMany(
                 { _id: { $in: availableQuotas.map((q) => q._id) }, status: 'available' },
-                { $set: { status: 'reserved', reservationTimestamp: new Date(), ownerId: userId } },
+                { $set: { status: 'reserved', reservationTimestamp: new Date(), ownerId: userId, orderId } },
                 { session }
             );
             if (result.modifiedCount !== quantity) {
@@ -140,7 +177,12 @@ const createOrder = asyncHandler(async (req, res) => {
     // ---------- Etapa 2: PIX (gateway chamado UMA única vez) ----------
     let pix;
     try {
-        pix = await xflowService.generatePixPayment(amount, orderId.toString(), `Rifa: ${raffle.title} - ${quantity} cota(s)`);
+        pix = await alphahubService.generatePixPayment({
+            amount,
+            customer: { name: buyer.name, email: buyer.email, phone: buyer.phone, document: cpf },
+            productName: `Rifa: ${raffle.title}`.slice(0, 120),
+            productDescription: `${quantity} cota(s) - pedido ${orderId}`,
+        });
     } catch (error) {
         // Sem PIX não existe pedido: as cotas voltam ao estoque na hora
         await closeOrder(orderId, 'cancelled').catch(() => {});
@@ -148,7 +190,15 @@ const createOrder = asyncHandler(async (req, res) => {
         throw error;
     }
 
-    await Order.updateOne({ _id: orderId, status: 'pending' }, { $set: { transactionId: String(pix.transactionId) } });
+    // QR em base64 só é guardado se for razoável (alguns gateways mandam imagens enormes)
+    const qr = typeof pix.pixQRCode === 'string' && pix.pixQRCode.length <= 200000 ? pix.pixQRCode : null;
+    await Order.updateOne(
+        { _id: orderId, status: 'pending' },
+        { $set: { transactionId: String(pix.transactionId), pixCopyPaste: String(pix.pixCopyPaste), pixQRCode: qr } }
+    );
+    if (typedCpf && buyer.cpf !== cpf) {
+        await User.updateOne({ _id: userId }, { $set: { cpf } });
+    }
 
     res.status(200).json({
         success: true,
@@ -163,14 +213,25 @@ const createOrder = asyncHandler(async (req, res) => {
     });
 });
 
-const PAID_STATUSES = new Set(['approved', 'paid', 'completed', 'confirmed', 'succeeded']);
-const FAILED_STATUSES = new Set(['cancelled', 'canceled', 'refused', 'failed', 'expired', 'rejected']);
+// Status de pedido da AlphaHub: pending, approved, failed, expired, med,
+// med_cancelled, chargeback, refunded.
+const PAID_STATUSES = new Set(['approved']);
+const FAILED_STATUSES = new Set(['failed', 'expired', 'cancelled']);
+// Dinheiro devolvido (ou bloqueado por MED) depois de aprovado: as cotas são retiradas.
+const REFUND_STATUSES = new Set(['refunded', 'chargeback', 'med']);
+// MED encerrado a favor do vendedor: o dinheiro fica, mas as cotas já foram
+// retiradas no "med". Não há devolução automática: o admin resolve à mão.
+const MED_CANCELLED = 'med_cancelled';
 
 // Entrega as cotas de um pedido pago (idempotente e atômico).
-// Se a reserva já tinha expirado, tenta os mesmos números; se algum foi
-// vendido a outra pessoa, sorteia substitutos entre os disponíveis.
-// Rifa já sorteada (ou excluída): NADA é entregue — vender números depois do
-// resultado não faz sentido. O pedido fica pago com falta total (lista de reembolso).
+//  - Números ainda reservados para o pedido: sempre entregues (a reserva foi
+//    feita com as vendas abertas), desde que a rifa não tenha sido sorteada.
+//  - Reserva expirada: os mesmos números (se livres) ou substitutos sorteados,
+//    MAS SÓ com as vendas abertas. Com a rifa encerrada para vendas, entregar
+//    número novo seria vender depois do fechamento (talvez com o resultado já
+//    conhecido): o que faltar vai para a lista de reembolso.
+//  - Rifa sorteada/excluída: NADA é entregue (pedido pago com falta total → reembolso).
+//  - Pedido estornado (refunded): nunca é entregue de novo, nem com webhook repetido.
 const deliverOrder = async (orderId, transactionId) => {
     const session = await mongoose.startSession();
     let summary = null;
@@ -183,11 +244,16 @@ const deliverOrder = async (orderId, transactionId) => {
                 summary = { alreadyPaid: true, order };
                 return;
             }
+            if (order.status === 'refunded') {
+                summary = { refunded: true, order };
+                return;
+            }
 
             const raffle = await Raffle.findById(order.raffleId).session(session);
             const raffleOpen = Boolean(raffle) && !['completed', 'cancelled'].includes(raffle.status);
+            const salesOpen = raffleOpen && raffle.status === 'active';
             const base = { raffleId: order.raffleId };
-            const sellTo = { $set: { status: 'sold', ownerId: order.userId }, $unset: { reservationTimestamp: 1 } };
+            const sellTo = { $set: { status: 'sold', ownerId: order.userId, orderId: order._id }, $unset: { reservationTimestamp: 1 } };
             let delivered = 0;
 
             if (!raffleOpen) {
@@ -205,7 +271,7 @@ const deliverOrder = async (orderId, transactionId) => {
             }
 
             // 2) Reserva expirou: os mesmos números, se ainda estiverem livres
-            if (raffleOpen && delivered < order.quantity) {
+            if (salesOpen && delivered < order.quantity) {
                 const same = await Quota.updateMany(
                     { ...base, number: { $in: order.numbers }, status: 'available' },
                     sellTo,
@@ -217,7 +283,7 @@ const deliverOrder = async (orderId, transactionId) => {
             // 3) Alguns foram vendidos para outra pessoa: sorteia substitutos
             const replaced = [];
             const missing = order.quantity - delivered;
-            if (missing > 0 && raffleOpen) {
+            if (missing > 0 && salesOpen) {
                 const pool = await Quota.aggregate([
                     { $match: { raffleId: order.raffleId, status: 'available' } },
                     { $sample: { size: missing } },
@@ -265,20 +331,109 @@ const deliverOrder = async (orderId, transactionId) => {
     return summary;
 };
 
+// Estorno (devolução do PIX / MED / chargeback) informado pelo gateway.
+// Antes: o status "refunded" era ignorado e o cliente ficava com as cotas
+// (podendo até ganhar) sem ter pago. Agora as cotas DESTE pedido voltam ao
+// estoque, as estatísticas são corrigidas e o pedido fica "refunded" para sempre.
+// Rifa já sorteada: o resultado não é alterado (as cotas ficam congeladas), mas
+// o caso é registrado — e, se o estorno for do número vencedor, sai um alerta.
+const revokeOrder = async (orderId) => {
+    const session = await mongoose.startSession();
+    let summary = null;
+    try {
+        await session.withTransaction(async () => {
+            summary = null;
+            const order = await Order.findById(orderId).session(session);
+            if (!order) throw httpError(404, 'Pedido não encontrado');
+            if (order.status === 'refunded') {
+                summary = { alreadyRefunded: true, order };
+                return;
+            }
+
+            const wasPaid = order.status === 'paid';
+            const raffle = await Raffle.findById(order.raffleId).session(session);
+            const frozen = Boolean(raffle) && raffle.status === 'completed';
+            let revoked = 0;
+            let winnerHit = false;
+
+            if (!wasPaid) {
+                // Ainda não entregue: só solta a reserva
+                await releaseOrderQuotas(order, session);
+            } else if (!frozen) {
+                // Cotas deste pedido (vínculo orderId). Cotas antigas sem vínculo:
+                // os números do pedido que ainda estão com o mesmo dono.
+                const result = await Quota.updateMany(
+                    {
+                        raffleId: order.raffleId,
+                        status: 'sold',
+                        $or: [
+                            { orderId: order._id },
+                            {
+                                orderId: { $exists: false },
+                                ownerId: order.userId,
+                                number: { $in: [...order.numbers, ...(order.replacedNumbers || [])] },
+                            },
+                        ],
+                    },
+                    { $set: { status: 'available' }, $unset: { ownerId: 1, orderId: 1, reservationTimestamp: 1 } },
+                    { session }
+                );
+                revoked = result.modifiedCount;
+            } else if (raffle.winningNumber) {
+                const winnerQuota = await Quota.findOne({ raffleId: raffle._id, number: raffle.winningNumber }).session(session);
+                winnerHit = Boolean(winnerQuota) && (
+                    String(winnerQuota.orderId || '') === String(order._id)
+                    || (!winnerQuota.orderId && String(winnerQuota.ownerId) === String(order.userId)
+                        && [...order.numbers, ...(order.replacedNumbers || [])].includes(raffle.winningNumber))
+                );
+            }
+
+            if (wasPaid) {
+                const delivered = Math.max(0, order.quantity - (order.shortfall || 0));
+                const value = Math.round(delivered * order.unitPrice * 100) / 100;
+                if (delivered > 0) {
+                    await Raffle.updateOne({ _id: order.raffleId }, { $inc: { totalRevenue: -value } }, { session });
+                    await User.updateOne(
+                        { _id: order.userId, 'participatedRaffles.raffleId': order.raffleId },
+                        {
+                            $inc: {
+                                totalQuotasPurchased: -delivered,
+                                totalSpent: -value,
+                                'participatedRaffles.$.quotasPurchased': -delivered,
+                                'participatedRaffles.$.totalSpent': -value,
+                            },
+                        },
+                        { session }
+                    );
+                }
+            }
+
+            order.status = 'refunded';
+            order.refundedAt = new Date();
+            order.revokedCount = revoked;
+            await order.save({ session });
+            summary = { alreadyRefunded: false, order, wasPaid, revoked, frozen, winnerHit };
+        });
+    } finally {
+        await session.endSession();
+    }
+    return summary;
+};
+
 // @desc    Webhook de confirmação de pagamento
 // @route   POST /api/payment/webhook
 // @access  Public (protegido pela assinatura HMAC do gateway)
 const handleWebhook = asyncHandler(async (req, res) => {
-    const secret = process.env.XFLOW_WEBHOOK_SECRET;
+    const secret = process.env.ALPHAHUB_WEBHOOK_SECRET;
     if (!secret) {
-        console.error('[webhook] XFLOW_WEBHOOK_SECRET não configurado');
+        console.error('[webhook] ALPHAHUB_WEBHOOK_SECRET não configurado');
         res.status(500);
         throw new Error('Webhook não configurado');
     }
 
-    // Camada extra (opcional): só aceita os IPs oficiais do gateway.
-    // XFLOW_WEBHOOK_IPS=1.2.3.4,5.6.7.8 (pegar a lista na documentação da XFLOW)
-    const allowedIps = (process.env.XFLOW_WEBHOOK_IPS || '').split(',').map((ip) => ip.trim()).filter(Boolean);
+    // Camada extra (opcional): só aceita os IPs informados em ALPHAHUB_WEBHOOK_IPS
+    // (a AlphaHub não publica uma lista; só preencha se ela fornecer).
+    const allowedIps = (process.env.ALPHAHUB_WEBHOOK_IPS || '').split(',').map((ip) => ip.trim()).filter(Boolean);
     const callerIp = String(req.ip || '').replace(/^::ffff:/, '');
     if (allowedIps.length && !allowedIps.includes(callerIp)) {
         console.warn(`[webhook] IP não autorizado: ${callerIp}`);
@@ -286,63 +441,89 @@ const handleWebhook = asyncHandler(async (req, res) => {
         throw new Error('Origem do webhook não autorizada');
     }
 
-    const signature = req.headers['x-xflow-signature'];
-    if (!verifyXflowSignature(req.rawBody, signature, secret)) {
+    if (!verifyWebhookSignature(req.rawBody, readSignature(req.headers), secret)) {
         console.warn(`[webhook] assinatura inválida vinda de ${req.ip}`);
-        res.status(403);
+        res.status(401);
         throw new Error('Assinatura do webhook inválida');
     }
 
+    // Formato: { event, order: { transaction_code, status, amount, ... }, timestamp }
     const body = req.body || {};
-    const transactionId = body.transactionId ?? body.transaction_id;
-    const orderRef = body.orderId ?? body.order_id ?? body.customData?.orderId;
-    const status = String(body.status || '').toLowerCase();
+    const event = String(body.event || '').toLowerCase();
+    if (event.startsWith('withdrawal.')) {
+        return res.status(200).json({ success: true, message: 'Evento de saque ignorado' });
+    }
+    const payload = body.order || {};
+    const transactionId = payload.transaction_code;
+    const status = String(payload.status || event).toLowerCase();
 
-    if ((!transactionId && !orderRef) || !status) {
+    if (!transactionId || !status) {
         res.status(400);
         throw new Error('Payload do webhook inválido');
     }
 
     // O pedido é localizado no NOSSO banco. Números e cliente nunca vêm do payload.
-    let order = transactionId ? await Order.findOne({ transactionId: String(transactionId) }) : null;
-    if (!order && typeof orderRef === 'string' && mongoose.Types.ObjectId.isValid(orderRef)) {
-        order = await Order.findById(orderRef);
-        if (order && order.transactionId && transactionId && order.transactionId !== String(transactionId)) {
-            console.warn(`[webhook] transactionId ${transactionId} não confere com o pedido ${orderRef}`);
-            res.status(409);
-            throw new Error('Transação não confere com o pedido');
-        }
-    }
+    const order = await Order.findOne({ transactionId: String(transactionId) });
     if (!order) {
-        console.warn(`[webhook] pedido não encontrado (transactionId=${transactionId}, orderId=${orderRef})`);
+        console.warn(`[webhook] pedido não encontrado (transaction_code=${transactionId}, status=${status})`);
         res.status(404);
         throw new Error('Pedido não encontrado');
     }
 
+    if (status === MED_CANCELLED) {
+        const detail = `pedido ${order._id} (${order.status}): MED encerrado a favor do vendedor — o dinheiro ficou, mas as cotas foram retiradas no MED. Resolver com o cliente.`;
+        console.error(`[webhook] ${detail}`);
+        audit('med_cancelado', { req, status: 200, detail });
+        return res.status(200).json({ success: true, message: 'MED cancelado registrado' });
+    }
+
+    if (REFUND_STATUSES.has(status)) {
+        const result = await revokeOrder(order._id);
+        if (result.alreadyRefunded) {
+            return res.status(200).json({ success: true, message: 'Estorno já processado anteriormente' });
+        }
+        const detail = `pedido ${order._id}: ${result.wasPaid ? `${result.revoked} cota(s) devolvida(s) ao estoque` : 'reserva liberada'}`
+            + `${result.frozen ? ' — rifa já sorteada, resultado mantido' : ''}${result.winnerHit ? ' — ATENÇÃO: ESTORNO DO NÚMERO VENCEDOR' : ''}`;
+        (result.winnerHit ? console.error : console.warn)(`[webhook] estorno (${status}) ${detail}`);
+        audit('pagamento_estornado', { req, status: 200, detail });
+        return res.status(200).json({ success: true, message: `Estorno registrado: ${detail}` });
+    }
     if (FAILED_STATUSES.has(status)) {
-        await closeOrder(order._id, 'cancelled');
-        return res.status(200).json({ success: true, message: `Pagamento ${status}: pedido cancelado` });
+        const closed = await closeOrder(order._id, 'cancelled');
+        // Pedido já pago recebendo "cancelado": não retira cotas sem um status de
+        // estorno explícito (alguns gateways mandam "expired" para o QR já pago).
+        if (!closed && order.status === 'paid') {
+            console.warn(`[webhook] status "${status}" recebido para o pedido ${order._id} já pago — nada alterado; confira no gateway se houve estorno`);
+        }
+        return res.status(200).json({ success: true, message: `Pagamento ${status}: ${closed ? 'pedido cancelado' : 'nada a cancelar'}` });
     }
     if (!PAID_STATUSES.has(status)) {
         return res.status(200).json({ success: true, message: `Status recebido: ${status}` });
     }
 
-    // Se o gateway informar o valor, ele não pode ser menor que o do pedido.
-    const paidValue = body.amount ?? body.value;
-    if (paidValue !== undefined && paidValue !== null && !Number.isFinite(Number(paidValue))) {
-        console.error(`[webhook] valor pago inválido (${paidValue}) para o pedido ${order._id}`);
-        res.status(400);
-        throw new Error('Valor pago inválido');
+    // O valor pago (em reais, ex.: "149.90") precisa vir do gateway e cobrir o
+    // pedido. O preço é sempre o do NOSSO banco.
+    const rawPaid = payload.amount;
+    const paid = rawPaid === undefined || rawPaid === null || rawPaid === '' ? NaN : Number(rawPaid);
+    if (!Number.isFinite(paid)) {
+        console.error(`[webhook] pagamento do pedido ${order._id} sem valor válido (${rawPaid}) — NÃO entregue`);
+        res.status(422);
+        throw new Error('Webhook sem o valor pago');
     }
-    if (paidValue !== undefined && paidValue !== null && Number(paidValue) + 0.009 < order.amount) {
-        console.error(`[webhook] valor pago (${paidValue}) menor que o do pedido ${order._id} (${order.amount})`);
+    if (paid + 0.009 < order.amount) {
+        console.error(`[webhook] valor pago (${paid}) menor que o do pedido ${order._id} (${order.amount})`);
+        audit('pagamento_valor_menor', { req, status: 409, detail: `pedido ${order._id}: pago ${paid}, devido ${order.amount}` });
         res.status(409);
         throw new Error('Valor pago menor que o valor do pedido');
     }
 
-    const result = await deliverOrder(order._id, transactionId ? String(transactionId) : null);
+    const result = await deliverOrder(order._id, String(transactionId));
     if (result.alreadyPaid) {
         return res.status(200).json({ success: true, message: 'Pagamento já processado anteriormente' });
+    }
+    if (result.refunded) {
+        console.warn(`[webhook] aprovação recebida para o pedido ${order._id} já estornado — ignorada`);
+        return res.status(200).json({ success: true, message: 'Pedido estornado: aprovação ignorada' });
     }
     if (result.order.shortfall > 0) {
         console.error(`[webhook] ATENÇÃO: pedido ${order._id} pago mas faltaram ${result.order.shortfall} cota(s) — reembolsar o cliente`);
@@ -354,4 +535,60 @@ const handleWebhook = asyncHandler(async (req, res) => {
     });
 });
 
-module.exports = { createOrder, handleWebhook };
+// Formato do pedido devolvido ao próprio cliente
+const formatMyOrder = (order) => {
+    const payable = order.status === 'pending' && order.expiresAt > new Date();
+    return {
+        orderId: String(order._id),
+        raffleId: String(order.raffleId),
+        status: payable ? 'pending' : (order.status === 'pending' ? 'expired' : order.status),
+        quantity: order.quantity,
+        totalAmount: order.amount,
+        numbers: order.numbers,
+        replacedNumbers: order.replacedNumbers || [],
+        shortfall: order.shortfall || 0,
+        createdAt: order.createdAt,
+        paidAt: order.paidAt,
+        expiresAt: order.expiresAt,
+        // O código PIX só sai enquanto o pedido ainda pode ser pago
+        pixCopyPaste: payable ? order.pixCopyPaste || null : null,
+        pixQRCode: payable ? order.pixQRCode || null : null,
+        reservationMinutes: RESERVATION_MINUTES,
+    };
+};
+
+// @desc    Situação de UM pedido do cliente logado (a tela de pagamento consulta
+//          para mostrar "pagamento confirmado" sozinha). Pedido de outra pessoa = 404.
+// @route   GET /api/payment/orders/:id
+// @access  Private
+const getMyOrder = asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+        res.status(400);
+        throw new Error('Pedido inválido');
+    }
+    const order = await Order.findOne({ _id: req.params.id, userId: req.user._id }).select('+pixCopyPaste +pixQRCode');
+    if (!order) {
+        res.status(404);
+        throw new Error('Pedido não encontrado');
+    }
+    res.json({ success: true, data: formatMyOrder(order) });
+});
+
+// @desc    Pedidos do cliente logado ainda aguardando pagamento (com o PIX),
+//          para pagar depois de ter saído da tela de pagamento.
+// @route   GET /api/payment/orders?raffleId=...
+// @access  Private
+const getMyPendingOrders = asyncHandler(async (req, res) => {
+    const filter = { userId: req.user._id, status: 'pending', expiresAt: { $gt: new Date() } };
+    if (typeof req.query.raffleId === 'string' && req.query.raffleId) {
+        if (!mongoose.Types.ObjectId.isValid(req.query.raffleId)) {
+            res.status(400);
+            throw new Error('Rifa inválida');
+        }
+        filter.raffleId = req.query.raffleId;
+    }
+    const orders = await Order.find(filter).select('+pixCopyPaste +pixQRCode').sort({ createdAt: -1 }).limit(20);
+    res.json({ success: true, data: orders.map(formatMyOrder) });
+});
+
+module.exports = { createOrder, handleWebhook, deliverOrder, revokeOrder, getMyOrder, getMyPendingOrders };

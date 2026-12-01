@@ -15,6 +15,8 @@ interface DrawResult {
   winningNumber: string;
   winnerName: string;
   drawnAt: string;
+  drawReference?: string | null;
+  salesClosedAt?: string | null;
 }
 
 const ResultsPage: React.FC<ResultsPageProps> = ({ onBack }) => {
@@ -64,6 +66,13 @@ const ResultsPage: React.FC<ResultsPageProps> = ({ onBack }) => {
                 <span className="font-semibold">{r.winnerName}</span> com o número{' '}
                 <span className="font-mono font-bold text-emerald-700">{r.winningNumber}</span>
               </p>
+              {(r.drawReference || r.salesClosedAt) && (
+                <p className="text-xs text-gray-500 mt-1">
+                  {r.drawReference && <>Origem do resultado: {r.drawReference}</>}
+                  {r.drawReference && r.salesClosedAt && ' · '}
+                  {r.salesClosedAt && <>vendas encerradas em {new Date(r.salesClosedAt).toLocaleString('pt-BR')}</>}
+                </p>
+              )}
             </div>
           </article>
         ))}
@@ -73,7 +82,7 @@ const ResultsPage: React.FC<ResultsPageProps> = ({ onBack }) => {
 
   return (
     <div className="bg-white border border-gray-200 rounded-2xl shadow-xl p-8 md:p-12 w-full max-w-2xl mx-auto animate-fade-in mt-10">
-      <button onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">&larr; Voltar para a rifa</button>
+      <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">&larr; Voltar para a rifa</button>
       <h1 className="text-3xl font-extrabold text-gray-900 mb-8 text-center">Resultados</h1>
       {renderContent()}
     </div>

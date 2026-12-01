@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import RaffleService, { Raffle } from '../services/raffleService';
-import { getErrorMessage } from '../services/api';
+import { apiRequest, getErrorMessage } from '../services/api';
 
 interface RaffleListProps {
   onRaffleSelect?: (raffle: Raffle, quantity?: number) => void;
+  // Chamado a cada atualização da lista (mantém a rifa aberta com os números atuais)
+  onLoaded?: (raffles: Raffle[]) => void;
 }
 
 const REFRESH_MS = 30000;
@@ -119,10 +121,73 @@ const RaffleCard: React.FC<{ raffle: Raffle; onSelect?: (raffle: Raffle, quantit
   );
 };
 
-const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect }) => {
+// Rifa sorteada (GET /api/raffles/results — nome do ganhador já abreviado)
+interface DrawResult {
+  id: string;
+  title: string;
+  formattedId: string;
+  imageUrl: string | null;
+  winningNumber: string;
+  winnerName: string;
+  drawnAt: string;
+}
+
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
+const shortDate = (d: string) => new Date(d).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+
+// Faixa "Últimos ganhadores" (rolagem lateral)
+const WinnersStrip: React.FC<{ results: DrawResult[] }> = ({ results }) => (
+  <section aria-label="Últimos ganhadores" className="mb-6">
+    <h2 className="text-sm font-bold text-gray-700 mb-2"><i className="fa-solid fa-trophy text-amber-500 mr-1.5"></i>Últimos ganhadores</h2>
+    <div className="flex gap-3 overflow-x-auto pb-2 snap-x">
+      {results.slice(0, 12).map((r) => (
+        <div key={r.id} className="snap-start shrink-0 w-64 flex items-center gap-3 bg-white border border-amber-300 rounded-xl p-3 shadow-sm">
+          <span className="w-12 h-12 shrink-0 rounded-lg bg-gray-200 text-gray-600 font-extrabold flex items-center justify-center">{initials(r.winnerName)}</span>
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-gray-900 truncate"><i className="fa-solid fa-trophy text-amber-500 mr-1"></i>{r.winnerName}</p>
+            <p className="text-xs text-gray-500 truncate">{r.title}</p>
+            <p className="text-xs text-gray-500">
+              <span className="font-mono font-bold text-gray-900 bg-amber-100 px-1.5 rounded">{r.winningNumber}</span> · {shortDate(r.drawnAt)}
+            </p>
+          </div>
+        </div>
+      ))}
+    </div>
+  </section>
+);
+
+// Cartão de rifa concluída
+const ConcludedCard: React.FC<{ result: DrawResult }> = ({ result }) => (
+  <article className="flex gap-4 items-center bg-white border border-gray-200 rounded-2xl p-4 shadow-sm">
+    <div className="w-20 h-20 shrink-0 rounded-xl overflow-hidden bg-gradient-to-br from-gray-400 to-gray-600 flex items-center justify-center">
+      {result.imageUrl
+        ? <img src={result.imageUrl} alt={result.title} className="w-full h-full object-cover grayscale-[40%]" loading="lazy" />
+        : <i className="fa-solid fa-flag-checkered text-2xl text-white/80"></i>}
+    </div>
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-2 mb-1">
+        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-700 text-white">Concluída</span>
+        <span className="text-[11px] font-mono text-gray-400">{result.formattedId}</span>
+      </div>
+      <h3 className="font-extrabold text-gray-900 leading-snug truncate">{result.title}</h3>
+      <p className="text-sm text-gray-600">
+        <i className="fa-solid fa-trophy text-amber-500 mr-1"></i>{result.winnerName} · nº <span className="font-mono font-bold text-amber-700">{result.winningNumber}</span>
+      </p>
+      <p className="text-xs text-gray-400"><i className="fa-regular fa-calendar mr-1"></i>Sorteada em {new Date(result.drawnAt).toLocaleDateString('pt-BR')}</p>
+    </div>
+  </article>
+);
+
+type ListTab = 'ativas' | 'concluidas';
+
+const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect, onLoaded }) => {
   const [raffles, setRaffles] = useState<Raffle[]>([]);
+  const [results, setResults] = useState<DrawResult[]>([]);
+  const [tab, setTab] = useState<ListTab>('ativas');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
 
   // `silent` = atualização em segundo plano, sem trocar a lista pelo spinner
   const loadRaffles = useCallback(async (silent = false) => {
@@ -131,7 +196,13 @@ const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect }) => {
       setError('');
     }
     try {
-      setRaffles(await RaffleService.getRaffles());
+      const [list, done] = await Promise.all([
+        RaffleService.getRaffles(),
+        apiRequest<{ data: DrawResult[] }>('/raffles/results').then((r) => r.data).catch(() => null),
+      ]);
+      setRaffles(list);
+      if (done) setResults(done);
+      onLoadedRef.current?.(list);
       setError('');
     } catch (err) {
       if (!silent) setError(getErrorMessage(err, 'Erro ao carregar rifas'));
@@ -164,6 +235,7 @@ const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect }) => {
           <i className="fa-solid fa-circle-exclamation text-5xl text-red-500 mb-4"></i>
           <p className="text-red-600 mb-4">{error}</p>
           <button
+            type="button"
             onClick={() => loadRaffles()}
             className="bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2 rounded-lg transition-colors"
           >
@@ -174,21 +246,54 @@ const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect }) => {
     );
   }
 
-  if (raffles.length === 0) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="text-center">
-          <i className="fa-solid fa-box-open text-5xl text-gray-300 mb-4"></i>
-          <p className="text-gray-500">Nenhuma rifa disponível no momento.</p>
-        </div>
-      </div>
-    );
-  }
+  const tabs: { id: ListTab; label: string; icon: string; count: number }[] = [
+    { id: 'ativas', label: 'Ativas', icon: 'fa-bolt', count: raffles.length },
+    { id: 'concluidas', label: 'Concluídas', icon: 'fa-circle-check', count: results.length },
+  ];
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-      {raffles.map((raffle) => (
-        <RaffleCard key={raffle.id} raffle={raffle} onSelect={onRaffleSelect} />
+    <div>
+      {results.length > 0 && <WinnersStrip results={results} />}
+
+      <div className="flex gap-1 bg-gray-100 rounded-xl p-1 mb-5 max-w-sm" role="tablist" aria-label="Rifas">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => setTab(t.id)}
+            className={`flex-1 text-sm font-semibold py-2 px-3 rounded-lg transition-colors ${tab === t.id ? 'bg-gray-900 text-white shadow-sm' : 'text-gray-500 hover:text-gray-800'}`}
+          >
+            <i className={`fa-solid ${t.icon} mr-1.5`}></i>{t.label} <span className="opacity-70">({t.count})</span>
+          </button>
+        ))}
+      </div>
+
+      {tab === 'ativas' && (raffles.length === 0 ? (
+        <div className="flex items-center justify-center min-h-[240px]">
+          <div className="text-center">
+            <i className="fa-solid fa-box-open text-5xl text-gray-300 mb-4"></i>
+            <p className="text-gray-500">Nenhuma rifa disponível no momento.</p>
+            {results.length > 0 && (
+              <button type="button" onClick={() => setTab('concluidas')} className="mt-3 text-emerald-700 font-semibold">Ver rifas concluídas &rarr;</button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {raffles.map((raffle) => (
+            <RaffleCard key={raffle.id} raffle={raffle} onSelect={onRaffleSelect} />
+          ))}
+        </div>
+      ))}
+
+      {tab === 'concluidas' && (results.length === 0 ? (
+        <p className="text-center text-gray-500 py-12">Nenhuma rifa foi sorteada ainda.</p>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {results.map((r) => <ConcludedCard key={r.id} result={r} />)}
+        </div>
       ))}
     </div>
   );

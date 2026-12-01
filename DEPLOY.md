@@ -26,7 +26,8 @@ Nunca cole senhas ou chaves no código nem no chat: só nos painéis dos serviç
      o backend não sobe. Se o site ainda não existe, escolha agora o nome dele (Netlify e Vercel
      deixam escolher o subdomínio) e use esse endereço. Só `https://`, sem `/` no final.
      Quando um site for apagado, **tire o endereço dele daqui** (outra pessoa pode registrar o nome).
-   - `XFLOW_*` = credenciais do gateway (sem elas o site funciona, mas não vende)
+   - `ALPHAHUB_SECRET_KEY` e `ALPHAHUB_WEBHOOK_SECRET` = gateway PIX (sem elas o site funciona,
+     mas não vende). Veja o passo 4.
    - `TURNSTILE_SECRET_KEY` = "Secret Key" do CAPTCHA (veja o passo 3.5)
 3. Espere o deploy e abra `https://<backend>/api/health` → deve mostrar `"status":"ok"`.
 4. Crie o administrador. A senha é **pedida na tela** e não aparece enquanto você digita
@@ -68,12 +69,50 @@ Impede robôs de criarem contas em massa para reservar cotas sem pagar.
 4. Configure as **duas** — são obrigatórias: sem a secreta o backend não sobe, e sem a pública
    o build do site falha.
 
-## 4. Gateway de pagamento (XFLOW)
+## 4. Gateway de pagamento (AlphaHub)
 
-- URL do webhook a cadastrar na XFLOW: `https://<backend>.onrender.com/api/payment/webhook`
-- Confirme na documentação deles: nome do header de assinatura (o código usa
-  `x-xflow-signature`, HMAC-SHA256 do corpo), e os campos `transactionId`, `status`, `amount`.
-- O mesmo segredo do webhook vai em `XFLOW_WEBHOOK_SECRET` no Render.
+Documentação: https://alphahub-sub.online/docs
+
+1. **Chave da API**: no painel da AlphaHub, *Integrações → API Keys*, copie a chave **secreta**
+   (`sk_live_...`) para `ALPHAHUB_SECRET_KEY` no Render. A pública (`pk_live_...`) é só leitura e
+   não é usada. A chave secreta fica **só** no Render: nunca no código, no chat ou no git.
+2. **Webhook**: cadastre um webhook com endpoint `https://<backend>.onrender.com/api/payment/webhook`
+   e os eventos `approved`, `failed`, `expired`, `med`, `med_cancelled`, `chargeback`, `refunded`.
+   (A AlphaHub exige 2FA ativo na conta para gerenciar webhooks.) Copie o segredo `whsec_...`
+   para `ALPHAHUB_WEBHOOK_SECRET` no Render. Sem ele, com a chave definida, o backend não sobe.
+3. **IP Whitelist (recomendado)**: em *Integrações → API Keys*, restrinja a chave secreta aos
+   IPs de saída do Render (*Render → serviço → Connect → Outbound*).
+
+Como funciona:
+- O PIX é gerado com `POST /api/api/pix` (header `X-Api-Key`). A AlphaHub exige nome, e-mail,
+  telefone e **CPF** do pagador: o site pede o CPF na primeira compra e guarda no cadastro.
+- O webhook é conferido pela assinatura HMAC-SHA256 do corpo (`X-Webhook-Signature`) e o pedido
+  é achado pelo `transaction_code`. As cotas só são entregues se o `amount` pago cobrir o pedido.
+- `approved` entrega as cotas; `failed`/`expired` cancelam o pedido; `med`, `chargeback` e
+  `refunded` retiram as cotas. `med_cancelled` (MED encerrado a seu favor) **não devolve as cotas
+  sozinho**: aparece no log/auditoria (`med_cancelado`) para você resolver com o cliente.
+- O PIX da AlphaHub vale **30 minutos**. Use `RESERVATION_MINUTES=30` para a reserva durar o mesmo
+  tempo (menos pagamentos atrasados indo para a lista de reembolso).
+
+## 4.5. Sorteio (procedimento obrigatório)
+
+1. **Antes** de o resultado (ex.: Loteria Federal) ser divulgado, clique em **Desativar** na rifa.
+   Isso encerra as vendas e registra o horário (público na página de Resultados).
+   Com as vendas encerradas, trocas de números ficam bloqueadas.
+2. Depois do resultado: **Sortear vencedor** → digite o número → **Verificar**
+   (cada verificação fica na auditoria).
+3. Informe a **origem do resultado** (ex.: "Loteria Federal, concurso 5912, 29/11/2026, 1º prêmio")
+   e confirme. Ela aparece publicamente para os participantes conferirem.
+   Números comprados depois do encerramento das vendas não podem ser o vencedor.
+
+## 4.6. Atendimento (Fale conosco)
+
+- O cliente envia a dúvida pelo cartão **"Dúvidas? Fale com a nossa equipe"** (rodapé do site).
+  Recebe um **protocolo + código de acesso** para acompanhar; logado, vê em "Minhas mensagens".
+- No painel, seção **Atendimento**: abertas / respondidas / encerradas, busca, conversa,
+  resposta (o cliente vê no site) e atalhos de **WhatsApp** e **e-mail**.
+- O formulário usa o mesmo CAPTCHA do cadastro (Turnstile, ação `contact`) e tem limite de
+  envios por conexão. O código de acesso fica só criptografado (hash) no banco.
 
 ## 5. Teste final (5 minutos)
 
@@ -82,6 +121,9 @@ Impede robôs de criarem contas em massa para reservar cotas sem pagar.
 - [ ] Criar uma rifa de teste (R$ 0,01, 10 cotas) e ativar
 - [ ] No site: cadastrar (o CAPTCHA aparece), comprar 1 cota, pagar o PIX de R$ 0,01
 - [ ] Em até 1 min a cota aparece como paga em "Meus números" e no painel
+- [ ] Antes de pagar outro PIX de teste: trocar um número reservado ("Quer outro número?") funciona
+- [ ] Estornar o PIX de teste no painel da AlphaHub → a cota volta a ficar disponível
+- [ ] Enviar uma dúvida pelo "Fale conosco", responder no painel e conferir a resposta no site
 - [ ] Excluir/desativar a rifa de teste
 
 ## Depois de publicar

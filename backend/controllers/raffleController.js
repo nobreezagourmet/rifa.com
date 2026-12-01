@@ -90,6 +90,8 @@ const formatRaffle = (raffle, req, { includePrivate = false, counts, winner } = 
         createdAt: raffle.createdAt,
         winningNumber: raffle.winningNumber || null,
         drawnAt: raffle.drawnAt || null,
+        drawReference: raffle.drawReference || null,
+        salesClosedAt: raffle.salesClosedAt || null,
     };
 
     if (includePrivate) {
@@ -157,6 +159,9 @@ const toggleRaffleStatus = asyncHandler(async (req, res) => {
 
     raffle.isActive = !raffle.isActive;
     raffle.status = raffle.isActive ? 'active' : 'inactive';
+    // Desativar = encerrar as vendas. O horário fica registrado (e público): o
+    // sorteio só aceita números comprados antes dele.
+    raffle.salesClosedAt = raffle.isActive ? null : new Date();
     await raffle.save();
 
     const [data] = await formatRaffles([raffle], req, { includePrivate: true });
@@ -179,18 +184,33 @@ const deleteRaffle = asyncHandler(async (req, res) => {
         throw new Error('Rifa não encontrada');
     }
 
-    // Cotas pagas são o registro de quem pagou: a rifa não pode sumir com elas.
-    const sold = await Quota.countDocuments({ raffleId: raffle._id, status: 'sold' });
-    if (sold > 0) {
-        res.status(409);
-        throw new Error(`Esta rifa tem ${sold} cota(s) paga(s) e não pode ser excluída. Desative-a para tirá-la do site.`);
-    }
+    // Tudo numa transação: antes, um pagamento confirmado entre a contagem e a
+    // exclusão apagava cotas PAGAS sem deixar registro.
+    const session = await mongoose.startSession();
+    try {
+        await session.withTransaction(async () => {
+            // Cotas pagas (ou pedidos pagos) são o registro de quem pagou: a rifa não pode sumir com elas.
+            const [sold, paidOrders] = await Promise.all([
+                Quota.countDocuments({ raffleId: raffle._id, status: 'sold' }).session(session),
+                Order.countDocuments({ raffleId: raffle._id, status: 'paid' }).session(session),
+            ]);
+            if (sold > 0 || paidOrders > 0) {
+                throw Object.assign(new Error(`Esta rifa tem ${Math.max(sold, paidOrders)} pagamento(s)/cota(s) paga(s) e não pode ser excluída. Desative-a para tirá-la do site.`), { status: 409 });
+            }
 
-    // Pedidos em aberto são cancelados antes (um PIX pago depois disso fica
-    // registrado no pedido para reembolso).
-    await Order.updateMany({ raffleId: raffle._id, status: 'pending' }, { $set: { status: 'cancelled' } });
-    await Quota.deleteMany({ raffleId: raffle._id });
-    await Raffle.deleteOne({ _id: raffle._id });
+            // Pedidos em aberto são cancelados (um PIX pago depois disso fica
+            // registrado no pedido para reembolso).
+            await Order.updateMany({ raffleId: raffle._id, status: 'pending' }, { $set: { status: 'cancelled' } }, { session });
+            // Só apaga cotas não vendidas: se algo foi vendido agora, a transação conflita e repete
+            await Quota.deleteMany({ raffleId: raffle._id, status: { $ne: 'sold' } }, { session });
+            await Raffle.deleteOne({ _id: raffle._id }, { session });
+        });
+    } catch (error) {
+        res.status(error.status || 500);
+        throw error;
+    } finally {
+        await session.endSession();
+    }
 
     if (raffle.imageFileName) {
         await deleteImage(raffle.imageFileName);
@@ -230,6 +250,9 @@ const getResults = asyncHandler(async (req, res) => {
         winningNumber: r.winningNumber,
         winnerName: maskName(names.get(String(r.winnerId))),
         drawnAt: r.drawnAt,
+        // Para conferência pública: de onde veio o número e quando as vendas fecharam
+        drawReference: r.drawReference || null,
+        salesClosedAt: r.salesClosedAt || null,
     }));
     res.json({ success: true, count: data.length, data });
 });

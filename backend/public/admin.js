@@ -17,6 +17,10 @@ const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
 
+// Rifa sorteada: números em cinza e etiqueta "FINALIZADA" (o vencedor continua dourado)
+const FINAL_CHIP = 'bg-gray-300 text-gray-600';
+const finalBadge = '<span class="text-xs font-bold px-2 py-0.5 rounded-full bg-gray-700 text-white"><i class="fas fa-flag-checkered mr-1"></i>FINALIZADA</span>';
+
 const brl = (n) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 const formatPhone = (phone) => {
@@ -69,7 +73,7 @@ function showStatus(elementId, message, type = 'info') {
 function notify(message, type = 'info') {
     const colors = { success: 'bg-green-600', error: 'bg-red-600', info: 'bg-blue-600' };
     const el = document.createElement('div');
-    el.className = `fixed top-4 right-4 z-50 p-4 rounded-lg shadow-lg text-white ${colors[type] || colors.info}`;
+    el.className = `fixed bottom-4 right-4 z-50 max-w-sm p-4 rounded-lg shadow-lg text-white ${colors[type] || colors.info}`;
     el.textContent = message;
     document.body.appendChild(el);
     setTimeout(() => el.remove(), 3500);
@@ -83,6 +87,232 @@ async function copyText(text) {
         notify('Não foi possível copiar', 'error');
     }
 }
+
+// ---------- Navegação (menu lateral, uma página por vez) ----------
+const PAGES = {
+    'visao-geral': ['Visão geral', 'O resumo das vendas e do atendimento, em tempo real.'],
+    rifas: ['Rifas', 'Crie, ative, sorteie e acompanhe as vendas de cada rifa.'],
+    numeros: ['Buscar número', 'Descubra de quem é qualquer número, em qualquer rifa.'],
+    trocas: ['Trocas', 'Troca 1 por 1 de números pagos entre clientes e o histórico.'],
+    clientes: ['Clientes', 'Todos os cadastros, com busca, números e exportação.'],
+    atendimento: ['Atendimento', 'Dúvidas enviadas pelo "Fale conosco" do site.'],
+    reembolsos: ['Reembolsos', 'Pagamentos que precisam ser devolvidos aos clientes.'],
+    configuracoes: ['Configurações', 'Segurança da sua conta e a logo do site.'],
+};
+let currentPage = 'visao-geral';
+
+function closeSidebar() {
+    $('sidebar').classList.add('-translate-x-full');
+    $('sidebarOverlay').classList.add('hidden');
+}
+
+function showPage(name) {
+    if (!PAGES[name]) name = 'visao-geral';
+    if (locked) name = 'configuracoes'; // 2FA obrigatório pendente: só a segurança
+    currentPage = name;
+    document.querySelectorAll('[data-page]').forEach((el) => {
+        if (el.dataset.page !== name) el.classList.add('hidden');
+        else if (!el.dataset.optional) el.classList.remove('hidden'); // painéis "abrir/fechar" mantêm o estado
+    });
+    document.querySelectorAll('#sideNav .nav-item').forEach((a) => {
+        const on = a.dataset.nav === name;
+        a.classList.toggle('bg-emerald-50', on);
+        a.classList.toggle('text-emerald-800', on);
+        a.classList.toggle('font-semibold', on);
+        a.classList.toggle('text-gray-600', !on);
+        a.classList.toggle('hover:bg-gray-50', !on);
+    });
+    const [title, subtitle] = PAGES[name];
+    $('pageTitle').textContent = title;
+    $('pageSubtitle').textContent = subtitle;
+    if (location.hash !== `#/${name}`) history.replaceState(null, '', `#/${name}`);
+    closeSidebar();
+    window.scrollTo({ top: 0 });
+}
+
+window.addEventListener('hashchange', () => showPage(location.hash.replace(/^#\/?/, '')));
+$('menuBtn').addEventListener('click', () => {
+    $('sidebar').classList.remove('-translate-x-full');
+    $('sidebarOverlay').classList.remove('hidden');
+});
+$('sidebarOverlay').addEventListener('click', closeSidebar);
+$('toggleCreateBtn').addEventListener('click', () => {
+    $('createRaffleSection').classList.remove('hidden');
+    $('createRaffleSection').scrollIntoView({ block: 'start' });
+    $('raffleTitle').focus();
+});
+$('closeCreateBtn').addEventListener('click', () => $('createRaffleSection').classList.add('hidden'));
+
+const setBadge = (id, n) => {
+    const el = $(id);
+    el.textContent = String(n);
+    el.classList.toggle('hidden', !n);
+};
+
+// Variação contra ontem: ▲ verde, ▼ vermelho, "—" sem base de comparação
+const deltaHtml = (todayValue, yesterdayValue) => {
+    if (!yesterdayValue) {
+        return todayValue ? '<span class="text-emerald-700 font-semibold"><i class="fas fa-caret-up"></i> novo</span> <span class="text-gray-400">vs ontem</span>' : '<span class="text-gray-400">— vs ontem</span>';
+    }
+    const pct = Math.round(((todayValue - yesterdayValue) / yesterdayValue) * 100);
+    const up = pct >= 0;
+    return `<span class="${up ? 'text-emerald-700' : 'text-red-600'} font-semibold"><i class="fas fa-caret-${up ? 'up' : 'down'}"></i> ${Math.abs(pct)}%</span> <span class="text-gray-400">vs ontem</span>`;
+};
+
+function renderWeekChart(week) {
+    const max = Math.max(1, ...week.map((d) => d.revenue));
+    $('weekChart').innerHTML = week.map((d, i) => {
+        const h = d.revenue > 0 ? Math.max(6, Math.round((d.revenue / max) * 100)) : 3;
+        const today = i === week.length - 1;
+        return `
+            <div class="flex-1 h-full flex flex-col justify-end items-center gap-2" title="${escapeHtml(`${d.label} ${d.date.split('-').reverse().slice(0, 2).join('/')}: ${brl(d.revenue)} · ${d.orders} pedido(s)`)}">
+                <span class="text-[11px] text-gray-500 ${d.revenue ? '' : 'invisible'}">${escapeHtml(brl(d.revenue).replace(/,00$/, ''))}</span>
+                <div class="w-full rounded-t-md ${today ? 'bg-emerald-600' : 'bg-emerald-200'}" style="height:${h}%"></div>
+                <span class="text-xs ${today ? 'font-bold text-gray-900' : 'text-gray-500'}">${escapeHtml(d.label)}</span>
+            </div>`;
+    }).join('');
+}
+
+// Lista "Rifas em andamento" da Visão geral (vem da lista de rifas)
+function renderOverviewRaffles(raffles) {
+    const active = raffles.filter((r) => r.isActive && r.status === 'active');
+    $('overviewRaffles').innerHTML = active.length
+        ? active.slice(0, 6).map((r) => {
+            const pct = r.totalQuotas ? Math.round((r.soldQuotas / r.totalQuotas) * 100) : 0;
+            return `
+                <div>
+                    <div class="flex justify-between text-sm mb-1">
+                        <span class="font-semibold text-gray-900 truncate">${escapeHtml(r.title)} <span class="font-mono text-xs text-blue-600">${escapeHtml(r.formattedId)}</span></span>
+                        <span class="text-gray-500 whitespace-nowrap ml-2">${r.soldQuotas.toLocaleString('pt-BR')} / ${r.totalQuotas.toLocaleString('pt-BR')} · <strong class="text-gray-900">${pct}%</strong></span>
+                    </div>
+                    <div class="w-full bg-gray-100 rounded-full h-2"><div class="bg-emerald-500 h-2 rounded-full" style="width:${pct}%"></div></div>
+                </div>`;
+        }).join('')
+        : '<p class="text-sm text-gray-500">Nenhuma rifa ativa no momento. <a href="#/rifas" class="text-emerald-700 font-semibold">Criar ou ativar uma rifa</a></p>';
+
+}
+
+function paintHeader() {
+    const email = (currentUser && currentUser.email) || '';
+    const name = (currentUser && currentUser.name) || email;
+    $('userInitials').textContent = name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '—';
+}
+
+// ---------- Notificações (sino): vendas, estornos, reembolsos, atendimento ----------
+// O "lido" fica neste navegador (cada admin tem o seu).
+const NOTIF_SEEN_KEY = 'rafflehub.admin.notifSeenAt';
+const NOTIF_POLL_MS = 30 * 1000;
+const NOTIF_STYLE = {
+    venda: ['fa-shopping-cart', 'bg-emerald-100 text-emerald-700'],
+    estorno: ['fa-undo-alt', 'bg-red-100 text-red-700'],
+    reembolso: ['fa-hand-holding-usd', 'bg-amber-100 text-amber-700'],
+    atendimento: ['fa-headset', 'bg-blue-100 text-blue-700'],
+};
+const notif = { items: [], known: null, timer: null, seenAt: 0 };
+const BASE_TITLE = document.title;
+
+const readSeen = () => { try { return Number(localStorage.getItem(NOTIF_SEEN_KEY)) || 0; } catch { return 0; } };
+const writeSeen = (t) => { try { localStorage.setItem(NOTIF_SEEN_KEY, String(t)); } catch { /* só nesta aba */ } };
+
+const timeAgo = (d) => {
+    const s = Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 1000));
+    if (s < 60) return 'agora';
+    if (s < 3600) return `há ${Math.floor(s / 60)} min`;
+    if (s < 86400) return `há ${Math.floor(s / 3600)} h`;
+    return new Date(d).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+};
+
+function renderNotifications() {
+    const unread = notif.items.filter((n) => new Date(n.at).getTime() > notif.seenAt);
+    const count = unread.length;
+    $('bellBadge').textContent = count > 99 ? '99+' : String(count);
+    $('bellBadge').classList.toggle('hidden', !count);
+    document.title = count ? `(${count}) ${BASE_TITLE}` : BASE_TITLE;
+
+    $('notifList').innerHTML = notif.items.length
+        ? notif.items.map((n) => {
+            const [icon, color] = NOTIF_STYLE[n.type] || ['fa-bell', 'bg-gray-100 text-gray-600'];
+            const isNew = new Date(n.at).getTime() > notif.seenAt;
+            return `
+                <button type="button" data-notif-page="${escapeHtml(n.page)}" class="w-full text-left flex gap-3 px-4 py-3 hover:bg-gray-50 ${isNew ? 'bg-emerald-50/60' : ''}">
+                    <span class="w-9 h-9 shrink-0 rounded-full ${color} flex items-center justify-center"><i class="fas ${icon} text-sm"></i></span>
+                    <span class="min-w-0 flex-1">
+                        <span class="flex items-center gap-2"><span class="font-semibold text-sm text-gray-900 truncate">${escapeHtml(n.title)}</span>${isNew ? '<span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>' : ''}</span>
+                        <span class="block text-xs text-gray-500 truncate">${escapeHtml(n.text)}</span>
+                        <span class="block text-[11px] text-gray-400 mt-0.5">${escapeHtml(timeAgo(n.at))}</span>
+                    </span>
+                </button>`;
+        }).join('')
+        : '<p class="text-sm text-gray-500 text-center py-8"><i class="far fa-bell-slash block text-2xl mb-2 text-gray-300"></i>Nenhuma notificação nos últimos 7 dias.</p>';
+}
+
+async function loadNotifications() {
+    if (!authToken || locked) return;
+    try {
+        const { data } = await api('/api/admin/notifications');
+        // Avisos que chegaram desde a última consulta (não na primeira carga)
+        const fresh = notif.known ? data.filter((n) => !notif.known.has(n.id)) : [];
+        notif.known = new Set(data.map((n) => n.id));
+        notif.items = data;
+        renderNotifications();
+        if (fresh.length) {
+            const first = fresh[0];
+            notify(fresh.length > 1 ? `${first.title} e mais ${fresh.length - 1} aviso(s)` : `${first.title} — ${first.text}`, first.type === 'estorno' ? 'error' : 'success');
+            // Números da tela acompanham o que acabou de acontecer
+            loadDashboardStats();
+            if (fresh.some((n) => n.type === 'venda' || n.type === 'estorno')) loadAllRaffles();
+            if (fresh.some((n) => n.type === 'atendimento')) loadSupport(support.page);
+            if (fresh.some((n) => n.type === 'reembolso')) loadRefunds();
+        }
+    } catch (error) {
+        console.error('Erro ao carregar notificações:', error);
+    }
+}
+
+function startNotifications() {
+    notif.seenAt = readSeen();
+    notif.known = null;
+    clearInterval(notif.timer);
+    loadNotifications();
+    notif.timer = setInterval(loadNotifications, NOTIF_POLL_MS);
+}
+
+function stopNotifications() {
+    clearInterval(notif.timer);
+    notif.timer = null;
+    notif.items = [];
+    notif.known = null;
+    document.title = BASE_TITLE;
+    $('notifPanel').classList.add('hidden');
+}
+
+function toggleNotifPanel(open) {
+    const panel = $('notifPanel');
+    const show = typeof open === 'boolean' ? open : panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !show);
+    $('bellBtn').setAttribute('aria-expanded', String(show));
+    if (show) renderNotifications();
+}
+
+const markAllRead = () => {
+    notif.seenAt = Date.now();
+    writeSeen(notif.seenAt);
+    renderNotifications();
+};
+
+$('bellBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleNotifPanel(); });
+$('notifReadAll').addEventListener('click', (e) => { e.stopPropagation(); markAllRead(); });
+$('notifList').addEventListener('click', (e) => {
+    const item = e.target.closest('[data-notif-page]');
+    if (!item) return;
+    toggleNotifPanel(false);
+    markAllRead();
+    showPage(item.dataset.notifPage);
+});
+document.addEventListener('click', (e) => {
+    if (!$('notifPanel').classList.contains('hidden') && !e.target.closest('#notifPanel')) toggleNotifPanel(false);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') toggleNotifPanel(false); });
 
 // ---------- Sessão ----------
 // A sessão fica no sessionStorage: fechar a aba/navegador já desloga o painel.
@@ -104,16 +334,11 @@ let locked = false;
 function setLocked(value) {
     if (value === locked) return;
     locked = value;
-    for (const el of $('dashboardSection').children) {
-        if (el.id === 'securitySection') continue;
-        if (value) {
-            el.dataset.wasHidden = el.classList.contains('hidden') ? '1' : '';
-            el.classList.add('hidden');
-        } else {
-            el.classList.toggle('hidden', el.dataset.wasHidden === '1');
-        }
-    }
+    document.querySelectorAll('#sideNav .nav-item').forEach((a) => {
+        a.classList.toggle('hidden', value && a.dataset.nav !== 'configuracoes');
+    });
     $('twoFactorRequired').classList.toggle('hidden', !value);
+    showPage(value ? 'configuracoes' : (location.hash.replace(/^#\/?/, '') || 'visao-geral'));
 }
 
 function saveSession() {
@@ -126,6 +351,8 @@ function showDashboard() {
     $('dashboardSection').classList.remove('hidden');
     $('userBox').classList.remove('hidden');
     $('userName').textContent = currentUser.email;
+    paintHeader();
+    showPage(location.hash.replace(/^#\/?/, '') || 'visao-geral');
     resetIdleTimer();
     loadTwoFactor();
     // Confere primeiro se o painel está liberado (2FA obrigatório); travado,
@@ -141,6 +368,7 @@ function logout(message, { skipServer = false } = {}) {
         fetch(`${API}/api/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } }).catch(() => {});
     }
     clearTimeout(idleTimer);
+    stopNotifications();
     authToken = null;
     currentUser = null;
     SESSION.removeItem('adminToken');
@@ -337,7 +565,11 @@ document.addEventListener('click', async (e) => {
 async function loadRefunds() {
     try {
         const { data } = await api('/api/admin/refunds');
-        $('refundsSection').classList.toggle('hidden', !data.length);
+        setBadge('navBadgeRefunds', data.length);
+        if (!data.length) {
+            $('refundsList').innerHTML = '<p class="text-sm text-gray-500 bg-gray-50 rounded-lg p-6 text-center"><i class="fas fa-check-circle text-emerald-500 mr-2"></i>Nenhum reembolso pendente.</p>';
+            return;
+        }
         $('refundsList').innerHTML = data.map((r) => `
             <div class="bg-white border border-red-100 rounded-lg p-3 text-sm text-gray-700">
                 <strong>${escapeHtml(r.customer ? r.customer.name : 'Cliente removido')}</strong>
@@ -358,15 +590,33 @@ function loadAllData() {
     loadAllRaffles();
     loadLeads();
     loadSwaps();
+    loadSupport(1);
+    startNotifications();
 }
 
 // ---------- Estatísticas ----------
 async function loadDashboardStats() {
     try {
         const { data } = await api('/api/admin/stats');
-        $('statQuotas').textContent = `${data.soldQuotas.toLocaleString('pt-BR')} / ${data.totalQuotas.toLocaleString('pt-BR')}`;
-        $('statUsers').textContent = data.totalUsers.toLocaleString('pt-BR');
+        const n = (v) => Number(v || 0).toLocaleString('pt-BR');
+        $('kpiOrders').textContent = n(data.today.orders);
+        $('kpiOrdersDelta').innerHTML = deltaHtml(data.today.orders, data.yesterday.orders);
+        $('kpiRevenue').textContent = brl(data.today.revenue);
+        $('kpiRevenueDelta').innerHTML = deltaHtml(data.today.revenue, data.yesterday.revenue);
+        $('kpiTicket').textContent = brl(data.today.avgTicket);
+        $('kpiTicketDelta').innerHTML = deltaHtml(data.today.avgTicket, data.yesterday.avgTicket);
+        $('statUsers').textContent = n(data.customers);
+        $('kpiNewCustomers').innerHTML = `<span class="${data.today.newCustomers ? 'text-emerald-700 font-semibold' : 'text-gray-400'}">+${n(data.today.newCustomers)}</span> <span class="text-gray-400">cadastro(s) hoje</span>`;
+        $('weekRevenue').textContent = brl(data.weekRevenue);
+        renderWeekChart(data.week);
+        $('statQuotas').textContent = `${n(data.soldQuotas)} / ${n(data.totalQuotas)}`;
         $('statRaffles').textContent = `${data.activeRaffles} / ${data.totalRaffles}`;
+        $('statTickets').textContent = n(data.openTickets);
+        $('statRefunds').textContent = n(data.refunds);
+        $('statPending').textContent = n(data.pendingOrders);
+        $('statTotalRevenue').textContent = brl(data.totalRevenue);
+        setBadge('navBadgeSupport', data.openTickets);
+        setBadge('navBadgeRefunds', data.refunds);
     } catch (error) {
         console.error('Erro ao carregar estatísticas:', error);
     }
@@ -382,6 +632,8 @@ async function loadAllRaffles() {
         rafflesById.clear();
         data.forEach((r) => rafflesById.set(String(r.id), r));
         renderRaffles(data);
+        fillLookupRaffles(data);
+        renderOverviewRaffles(data);
     } catch (error) {
         container.innerHTML = `<p class="text-red-600"><i class="fas fa-exclamation-triangle mr-2"></i>Erro ao carregar rifas: ${escapeHtml(error.message)}</p>`;
     }
@@ -408,8 +660,8 @@ function renderRaffles(raffles) {
                             ${id} <i class="fas fa-copy ml-1"></i>
                         </button>
                     </div>
-                    <span class="${r.status === 'completed' ? 'bg-amber-500' : r.isActive ? 'bg-green-500' : 'bg-gray-500'} text-white text-xs px-3 py-1 rounded-full whitespace-nowrap">
-                        ${r.status === 'completed' ? 'ENCERRADA' : r.isActive ? 'ATIVA' : 'INATIVA'}
+                    <span class="${r.status === 'completed' ? 'bg-gray-700' : r.isActive ? 'bg-green-500' : r.salesClosedAt ? 'bg-amber-500' : 'bg-gray-400'} text-white text-xs px-3 py-1 rounded-full whitespace-nowrap">
+                        ${r.status === 'completed' ? '<i class="fas fa-flag-checkered mr-1"></i>FINALIZADA' : r.isActive ? 'ATIVA' : r.salesClosedAt ? 'VENDAS ENCERRADAS' : 'INATIVA'}
                     </span>
                 </div>
                 <div class="grid grid-cols-2 gap-3 mb-4">
@@ -472,6 +724,114 @@ $('rafflesList').addEventListener('click', (e) => {
     if (action === 'draw') openDraw(id);
 });
 
+// ---------- Buscar número ----------
+// Aceita qualquer colagem: "42", "0042", "Nº 42", "000.042 " → só os dígitos contam
+const onlyDigits = (value) => String(value || '').replace(/\D/g, '');
+// Texto parece um número (dígitos, espaços, pontos, "Nº")? Então a busca é por número.
+const looksLikeNumber = (value) => Boolean(onlyDigits(value)) && !/[a-zà-ú@]/i.test(String(value).replace(/n\s*[ºo°.]/gi, ''));
+
+function fillLookupRaffles(raffles) {
+    const select = $('lookupRaffle');
+    const previous = select.value;
+    const label = (r) => `${r.title} (${r.formattedId}) — ${r.status === 'completed' ? 'sorteada' : r.isActive ? 'ativa' : 'inativa'} · 1 a ${r.totalQuotas}`;
+    select.innerHTML = '<option value="">Todas as rifas</option>'
+        + raffles.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(label(r))}</option>`).join('');
+    select.required = false;
+    if (previous && rafflesById.has(previous)) select.value = previous;
+}
+
+const fmtDate = (d) => (d ? new Date(d).toLocaleString('pt-BR') : '—');
+
+function lookupCard(item) {
+    const styles = {
+        sold: ['PAGO', 'bg-emerald-600 text-white'],
+        reserved: ['RESERVADO — aguardando pagamento', 'bg-amber-100 text-amber-800 border border-amber-300'],
+        available: ['DISPONÍVEL — ninguém está com ele', 'bg-gray-100 text-gray-700 border border-gray-300'],
+        missing: ['NÃO EXISTE NESTA RIFA', 'bg-gray-100 text-gray-500'],
+    };
+    const finished = item.raffle.status === 'completed';
+    if (finished) styles.sold = ['PAGO — RIFA FINALIZADA (não sorteado)', 'bg-gray-300 text-gray-700'];
+    const [label, cls] = styles[item.status] || [item.status, 'bg-gray-100 text-gray-700'];
+    const o = item.owner;
+    const order = item.order;
+    const orderStatus = { pending: 'aguardando pagamento', paid: 'pago', expired: 'expirado', cancelled: 'cancelado', refunded: 'estornado' };
+    const win = item.isWinner;
+    // Ganhador: cartão dourado, nome em destaque
+    const box = win
+        ? 'bg-gradient-to-br from-amber-50 to-yellow-100 border-2 border-amber-400 shadow-lg'
+        : 'bg-white border border-gray-200';
+
+    return `
+        <div class="${box} rounded-xl p-5">
+            ${win ? `<p class="text-amber-700 font-extrabold text-lg mb-3"><i class="fas fa-trophy mr-2"></i>NÚMERO SORTEADO — ${o ? `GANHADOR(A): ${escapeHtml(o.name)}` : 'GANHADOR'}</p>` : ''}
+            <div class="flex flex-wrap items-center gap-3 mb-4">
+                <span class="font-mono text-3xl font-extrabold ${win ? 'bg-amber-400 text-gray-900 px-3 py-1 rounded-lg' : finished ? 'bg-gray-300 text-gray-600 px-3 py-1 rounded-lg' : 'text-gray-900'}">${escapeHtml(item.number)}</span>
+                ${finished ? finalBadge : ''}
+                <span class="text-xs font-bold px-3 py-1 rounded-full ${cls}">${escapeHtml(label)}</span>
+                <span class="text-sm text-gray-600 font-medium">${escapeHtml(item.raffle.title)} (${escapeHtml(item.raffle.formattedId)})</span>
+                ${!win && item.raffle.winningNumber ? `<span class="text-xs text-gray-500">· rifa já sorteada (vencedor: <span class="font-mono font-bold text-amber-700">${escapeHtml(item.raffle.winningNumber)}</span>)</span>` : ''}
+            </div>
+            ${o ? `
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm mb-4">
+                <div><span class="text-gray-500">Cliente:</span><p class="${win ? 'text-amber-800 text-lg font-extrabold' : 'text-gray-900 font-semibold'}">${escapeHtml(o.name)}
+                    <span class="text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full">${escapeHtml(o.formattedLeadId)}</span></p></div>
+                <div><span class="text-gray-500">E-mail:</span><p class="text-gray-900 break-all">${escapeHtml(o.email)}</p></div>
+                <div><span class="text-gray-500">Telefone:</span><p class="text-gray-900">${escapeHtml(formatPhone(o.phone))}</p></div>
+                <div><span class="text-gray-500">ID do cliente (troca):</span>
+                    <button type="button" data-action="copy" data-value="${escapeHtml(o.id)}" class="block text-gray-700 font-mono text-xs hover:text-blue-600 break-all text-left">${escapeHtml(o.id)} <i class="fas fa-copy ml-1"></i></button></div>
+            </div>` : (item.status === 'available' ? '<p class="text-sm text-gray-500 mb-2">Nenhum cliente está com este número.</p>' : '')}
+            ${order ? `
+            <p class="text-sm text-gray-600 mb-2"><i class="fas fa-receipt mr-1 text-gray-400"></i>
+                Pedido ${escapeHtml(orderStatus[order.status] || order.status)} · ${Number(order.quantity)} cota(s) · ${brl(order.amount)}
+                · feito em ${escapeHtml(fmtDate(order.createdAt))}
+                ${order.paidAt ? ` · pago em ${escapeHtml(fmtDate(order.paidAt))}` : ''}
+                ${item.status === 'reserved' ? ` · reserva vence ${escapeHtml(fmtDate(order.expiresAt))}` : ''}
+                ${order.transactionId ? `<br><span class="text-xs text-gray-400">Transação: ${escapeHtml(order.transactionId)}</span>` : ''}
+            </p>` : ''}
+            ${item.swaps.length ? `
+            <div class="mt-3 border-t border-gray-100 pt-3">
+                <p class="text-xs font-semibold text-gray-500 mb-1"><i class="fas fa-history mr-1"></i>Trocas envolvendo este número</p>
+                ${item.swaps.map((s) => `<p class="text-xs text-gray-600">${escapeHtml(fmtDate(s.createdAt))} · ${escapeHtml(s.text)}${s.reason ? ` · motivo: ${escapeHtml(s.reason)}` : ''}</p>`).join('')}
+            </div>` : ''}
+        </div>`;
+}
+
+function renderLookup(data) {
+    const withOwner = data.results.filter((r) => r.owner).length;
+    $('lookupResult').innerHTML = `
+        <p class="text-sm text-gray-500 mb-3">Número <strong class="font-mono">${escapeHtml(data.number)}</strong> em ${data.results.length} rifa(s) · ${withOwner} com dono</p>
+        <div class="space-y-3">${data.results.map(lookupCard).join('')}</div>`;
+}
+
+async function runLookup() {
+    const raffleId = $('lookupRaffle').value;
+    const number = onlyDigits($('lookupNumber').value);
+    if (!number) return showStatus('lookupResult', 'Cole ou digite um número (ex.: 42)', 'error');
+    $('lookupNumber').value = number; // mostra o que foi entendido da colagem
+    const btn = $('lookupBtn');
+    btn.disabled = true;
+    $('lookupResult').innerHTML = '<p class="text-gray-600"><i class="fas fa-spinner fa-spin mr-2"></i>Buscando...</p>';
+    try {
+        const params = new URLSearchParams({ number });
+        if (raffleId) params.set('raffleId', raffleId);
+        const { data } = await api(`/api/admin/number?${params}`);
+        renderLookup(data);
+    } catch (error) {
+        showStatus('lookupResult', error.message, 'error');
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+$('numberLookupForm').addEventListener('submit', (e) => { e.preventDefault(); runLookup(); });
+// Colou o número? Já busca, sem precisar clicar
+$('lookupNumber').addEventListener('paste', () => setTimeout(() => { if (onlyDigits($('lookupNumber').value)) runLookup(); }, 0));
+
+$('lookupResult').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-action="copy"]');
+    if (btn) copyText(btn.dataset.value);
+});
+
 // ---------- Sorteio ----------
 let drawRaffleId = null;
 let drawChecked = null; // número verificado e liberado para confirmar
@@ -483,8 +843,10 @@ function openDraw(id) {
     drawChecked = null;
     $('drawTitle').textContent = `${raffle.title} (${raffle.formattedId}) — números de ${'1'.padStart(String(raffle.totalQuotas).length, '0')} a ${raffle.totalQuotas}`;
     $('drawNumber').value = '';
+    $('drawReference').value = '';
     $('drawResult').innerHTML = '';
     $('drawConfirmBtn').classList.add('hidden');
+    $('drawReferenceBox').classList.add('hidden');
     $('drawSection').classList.remove('hidden');
     $('drawSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
     $('drawNumber').focus();
@@ -493,13 +855,15 @@ function openDraw(id) {
 $('drawNumber').addEventListener('input', () => {
     drawChecked = null;
     $('drawConfirmBtn').classList.add('hidden');
+    $('drawReferenceBox').classList.add('hidden');
 });
 
 $('drawCheckBtn').addEventListener('click', async () => {
-    const number = $('drawNumber').value.trim();
+    const number = onlyDigits($('drawNumber').value);
     if (!number) return showStatus('drawResult', 'Digite o número sorteado', 'error');
     drawChecked = null;
     $('drawConfirmBtn').classList.add('hidden');
+    $('drawReferenceBox').classList.add('hidden');
     $('drawResult').innerHTML = '<p class="text-gray-600"><i class="fas fa-spinner fa-spin mr-2"></i>Verificando...</p>';
     try {
         const { data } = await api(`/api/admin/raffle/${encodeURIComponent(drawRaffleId)}/draw?number=${encodeURIComponent(number)}`);
@@ -515,7 +879,9 @@ $('drawCheckBtn').addEventListener('click', async () => {
             </div>`;
         if (data.canConfirm) {
             drawChecked = { number: data.number, name: owner.name };
+            $('drawReferenceBox').classList.remove('hidden');
             $('drawConfirmBtn').classList.remove('hidden');
+            $('drawReference').focus();
         }
     } catch (error) {
         showStatus('drawResult', error.message, 'error');
@@ -524,14 +890,17 @@ $('drawCheckBtn').addEventListener('click', async () => {
 
 $('drawConfirmBtn').addEventListener('click', async () => {
     if (!drawChecked) return;
+    const reference = $('drawReference').value.trim();
+    if (reference.length < 5) return showStatus('drawResult', 'Informe a origem do resultado (ex.: Loteria Federal, concurso e data)', 'error');
     const raffle = rafflesById.get(drawRaffleId);
-    if (!confirm(`Confirmar ${drawChecked.name} como vencedor(a) com o número ${drawChecked.number}?\n\nA rifa "${raffle ? raffle.title : ''}" será ENCERRADA. Esta ação não pode ser desfeita.`)) return;
+    if (!confirm(`Confirmar ${drawChecked.name} como vencedor(a) com o número ${drawChecked.number}?\nOrigem: ${reference}\n\nA rifa "${raffle ? raffle.title : ''}" será ENCERRADA. Esta ação não pode ser desfeita.`)) return;
     const btn = $('drawConfirmBtn');
     btn.disabled = true;
     try {
-        const data = await api(`/api/admin/raffle/${encodeURIComponent(drawRaffleId)}/draw`, { method: 'POST', body: { winningNumber: drawChecked.number } });
+        const data = await api(`/api/admin/raffle/${encodeURIComponent(drawRaffleId)}/draw`, { method: 'POST', body: { winningNumber: drawChecked.number, drawReference: reference } });
         $('drawResult').innerHTML = '';
         $('drawConfirmBtn').classList.add('hidden');
+        $('drawReferenceBox').classList.add('hidden');
         showStatus('drawResult', data.message, 'success');
         notify('Vencedor definido e rifa encerrada', 'success');
         drawChecked = null;
@@ -564,7 +933,9 @@ async function loadBuyers(id) {
         const { data } = await api(`/api/admin/raffle/${encodeURIComponent(id)}/buyers`);
         buyersData = data;
         $('buyersTitle').textContent = `${data.raffle.title} (${data.raffle.formattedId})`;
-        $('buyersSummary').innerHTML = `
+        $('buyersSummary').innerHTML = (data.raffle.raffleStatus === 'finalizada'
+            ? `${finalBadge}<span class="text-gray-600 text-sm">Sorteada${data.raffle.drawnAt ? ` em ${escapeHtml(new Date(data.raffle.drawnAt).toLocaleString('pt-BR'))}` : ''} · número vencedor <strong class="font-mono text-amber-700">${escapeHtml(data.raffle.winningNumber || '')}</strong></span>`
+            : '') + `
             <span class="bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-full">${data.totals.sold.toLocaleString('pt-BR')} pagos</span>
             <span class="bg-amber-50 text-amber-800 border border-amber-200 px-3 py-1 rounded-full">${data.totals.reserved.toLocaleString('pt-BR')} aguardando pagamento</span>
             <span class="bg-gray-50 text-gray-700 border border-gray-200 px-3 py-1 rounded-full">${data.totals.buyers} cliente(s)</span>`;
@@ -577,13 +948,15 @@ async function loadBuyers(id) {
 function renderBuyers() {
     if (!buyersData) return;
     const term = $('buyersSearch').value.trim().toLowerCase();
-    const digits = /^\d+$/.test(term) ? Number(term) : null;
+    const digits = looksLikeNumber(term) ? Number(onlyDigits(term)) : null;
+    const winning = buyersData.raffle.winningNumber;
+    const isWinning = (n) => Boolean(winning) && n === winning;
     // Busca por número (aceita "42" para "0042") ou por nome/e-mail/telefone
     const matchesNumber = (n) => digits !== null && Number(n) === digits;
 
     const buyers = buyersData.buyers.filter((b) => {
         if (!term) return true;
-        if (digits !== null) return b.numbers.some(matchesNumber) || b.pendingNumbers.some(matchesNumber) || (b.phone || '').includes(term);
+        if (digits !== null) return b.numbers.some(matchesNumber) || b.pendingNumbers.some(matchesNumber) || (onlyDigits(term).length >= 7 && (b.phone || '').includes(onlyDigits(term)));
         return [b.name, b.email, b.formattedLeadId].some((f) => (f || '').toLowerCase().includes(term));
     });
 
@@ -598,15 +971,21 @@ function renderBuyers() {
 
     const chip = (n, pending) => {
         const hit = matchesNumber(n) ? ' ring-2 ring-offset-1 ring-blue-500' : '';
+        if (isWinning(n)) {
+            return `<span class="inline-block font-mono text-xs font-extrabold px-2 py-1 rounded bg-amber-400 text-gray-900 ring-2 ring-amber-500${hit}" title="Número sorteado"><i class="fas fa-trophy mr-1"></i>${escapeHtml(n)}</span>`;
+        }
         return pending
             ? `<span class="inline-block font-mono text-xs font-bold px-2 py-1 rounded border border-amber-300 bg-amber-50 text-amber-800${hit}">${escapeHtml(n)}</span>`
-            : `<span class="inline-block font-mono text-xs font-bold px-2 py-1 rounded bg-emerald-600 text-white${hit}">${escapeHtml(n)}</span>`;
+            : `<span class="inline-block font-mono text-xs font-bold px-2 py-1 rounded ${buyersData.raffle.raffleStatus === 'finalizada' ? FINAL_CHIP : 'bg-emerald-600 text-white'}${hit}">${escapeHtml(n)}</span>`;
     };
 
+    const isWinner = (b) => b.numbers.some(isWinning);
+    buyers.sort((x, y) => Number(isWinner(y)) - Number(isWinner(x)));
     $('buyersList').innerHTML = buyers.map((b) => `
-        <div class="bg-white rounded-lg p-4 border border-gray-200">
+        <div class="${isWinner(b) ? 'bg-gradient-to-br from-amber-50 to-yellow-100 border-2 border-amber-400 shadow-lg' : 'bg-white border border-gray-200'} rounded-lg p-4">
+            ${isWinner(b) ? `<p class="text-amber-700 font-extrabold mb-2"><i class="fas fa-trophy mr-2"></i>GANHADOR(A) — número ${escapeHtml(winning)}</p>` : ''}
             <div class="flex flex-wrap items-center gap-2 mb-1">
-                <h3 class="text-gray-900 font-semibold">${escapeHtml(b.name)}</h3>
+                <h3 class="${isWinner(b) ? 'text-amber-800 font-extrabold text-lg' : 'text-gray-900 font-semibold'}">${escapeHtml(b.name)}</h3>
                 ${b.formattedLeadId ? `<span class="text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full">${escapeHtml(b.formattedLeadId)}</span>` : ''}
                 <span class="text-xs text-gray-500">${b.numbers.length} pago(s)${b.pendingNumbers.length ? ` · ${b.pendingNumbers.length} aguardando` : ''}</span>
             </div>
@@ -647,7 +1026,11 @@ async function toggleRaffle(id, btn) {
 async function deleteRaffle(id, btn) {
     const raffle = rafflesById.get(id);
     if (!raffle) return;
-    const sold = raffle.soldQuotas > 0 ? `\n\nATENÇÃO: ${raffle.soldQuotas} cota(s) já vendida(s) também serão apagadas!` : '';
+    if (raffle.soldQuotas > 0) {
+        notify(`Esta rifa tem ${raffle.soldQuotas} cota(s) paga(s) e não pode ser excluída. Desative-a para tirá-la do site.`, 'error');
+        return;
+    }
+    const sold = '';
     if (!confirm(`EXCLUIR a rifa "${raffle.title}"?${sold}\n\nEsta ação é irreversível.`)) return;
 
     btn.disabled = true;
@@ -714,6 +1097,7 @@ $('swapQuotaForm').addEventListener('submit', async (e) => {
         numberA: $('numberA').value.trim(),
         userBId: $('userBId').value.trim(),
         numberB: $('numberB').value.trim(),
+        reason: $('swapReason').value.trim(),
     };
     if (!confirm(`Confirmar a troca?\n\nNúmero ${body.numberA} (cliente A) ↔ número ${body.numberB} (cliente B)`)) return;
 
@@ -740,9 +1124,14 @@ async function loadSwaps() {
             <div class="bg-gray-50 border border-gray-100 rounded-lg p-3 text-sm text-gray-700">
                 <span class="text-gray-500">${escapeHtml(new Date(s.createdAt).toLocaleString('pt-BR'))}</span> ·
                 <span class="font-medium">${escapeHtml(s.raffle)}</span><br>
-                <strong>${escapeHtml(s.userA.name)}</strong> entregou <span class="font-mono font-bold">${escapeHtml(s.numberA)}</span>
-                ↔ <strong>${escapeHtml(s.userB.name)}</strong> entregou <span class="font-mono font-bold">${escapeHtml(s.numberB)}</span>
-                <span class="text-gray-500">(por ${escapeHtml(s.admin.email || s.admin.name)})</span>
+                ${s.kind === 'reserved'
+                    ? `<span class="text-xs bg-amber-50 text-amber-800 px-2 py-0.5 rounded-full">cliente · reserva</span>
+                       <strong>${escapeHtml(s.userA.name)}</strong> trocou o número reservado <span class="font-mono font-bold">${escapeHtml(s.numberA)}</span>
+                       → <span class="font-mono font-bold">${escapeHtml(s.numberB)}</span>`
+                    : `<strong>${escapeHtml(s.userA.name)}</strong> entregou <span class="font-mono font-bold">${escapeHtml(s.numberA)}</span>
+                       ↔ <strong>${escapeHtml(s.userB ? s.userB.name : '')}</strong> entregou <span class="font-mono font-bold">${escapeHtml(s.numberB)}</span>
+                       <span class="text-gray-500">(por ${escapeHtml(s.admin ? (s.admin.email || s.admin.name) : '—')})</span>
+                       ${s.reason ? `<br><span class="text-xs text-gray-500">Motivo: ${escapeHtml(s.reason)}</span>` : ''}`}
             </div>`).join('');
     } catch (error) {
         list.innerHTML = `<p class="text-red-600 text-sm">Erro ao carregar histórico: ${escapeHtml(error.message)}</p>`;
@@ -839,12 +1228,15 @@ async function toggleCustomerNumbers(btn) {
             return;
         }
         box.innerHTML = data.raffles.map((r) => `
-            <div class="bg-gray-50 border border-gray-100 rounded-lg p-3 mb-2">
-                <p class="text-sm font-semibold text-gray-900 mb-2">${escapeHtml(r.title)}
+            <div class="${r.raffleStatus === 'finalizada' ? 'bg-gray-100 border-gray-300' : 'bg-gray-50 border-gray-100'} border rounded-lg p-3 mb-2">
+                <p class="text-sm font-semibold ${r.raffleStatus === 'finalizada' ? 'text-gray-500' : 'text-gray-900'} mb-2">${escapeHtml(r.title)}
+                    ${r.raffleStatus === 'finalizada' ? finalBadge : r.raffleStatus === 'encerrada' ? '<span class="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">VENDAS ENCERRADAS</span>' : ''}
                     <span class="font-mono text-xs text-blue-600 ml-1">${escapeHtml(r.formattedId)}</span>
                     <span class="text-xs font-normal text-gray-500 ml-1">${r.numbers.length} pago(s)${r.pendingNumbers.length ? ` · ${r.pendingNumbers.length} aguardando` : ''}</span>
                 </p>
-                ${r.numbers.length ? `<div class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto mb-2">${r.numbers.map((n) => `<span class="font-mono text-xs font-bold px-2 py-1 rounded bg-emerald-600 text-white">${escapeHtml(n)}</span>`).join('')}</div>` : ''}
+                ${r.numbers.length ? `<div class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto mb-2">${r.numbers.map((n) => (r.winningNumber && n === r.winningNumber
+                    ? `<span class="font-mono text-xs font-extrabold px-2 py-1 rounded bg-amber-400 text-gray-900 ring-2 ring-amber-500" title="Número sorteado"><i class="fas fa-trophy mr-1"></i>${escapeHtml(n)} GANHOU</span>`
+                    : `<span class="font-mono text-xs font-bold px-2 py-1 rounded ${r.raffleStatus === 'finalizada' ? FINAL_CHIP : 'bg-emerald-600 text-white'}">${escapeHtml(n)}</span>`)).join('')}</div>` : ''}
                 ${r.pendingNumbers.length ? `<p class="text-xs text-amber-700 mb-1"><i class="fas fa-clock mr-1"></i>Reservados, aguardando pagamento:</p>
                     <div class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">${r.pendingNumbers.map((n) => `<span class="font-mono text-xs font-bold px-2 py-1 rounded border border-amber-300 bg-amber-50 text-amber-800">${escapeHtml(n)}</span>`).join('')}</div>` : ''}
             </div>`).join('');
@@ -893,6 +1285,169 @@ $('exportLeadsBtn').addEventListener('click', async () => {
         notify(`${data.length} cliente(s) exportado(s)`, 'success');
     } catch (error) {
         notify(`Erro ao exportar: ${error.message}`, 'error');
+    }
+});
+
+// ---------- Atendimento (Fale conosco) ----------
+const support = { status: 'aberto', q: '', page: 1, selected: null, timer: null };
+const SUPPORT_BADGE = {
+    aberto: 'bg-amber-100 text-amber-800',
+    respondido: 'bg-emerald-100 text-emerald-800',
+    fechado: 'bg-gray-200 text-gray-600',
+};
+const shortDateTime = (d) => new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+function paintSupportTabs(counts) {
+    document.querySelectorAll('#supportTabs .support-tab').forEach((b) => {
+        const active = b.dataset.status === support.status;
+        b.className = `support-tab px-3 py-1.5 rounded-lg text-sm font-semibold ${active ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`;
+    });
+    if (counts) {
+        document.querySelectorAll('#supportTabs [data-count]').forEach((el) => { el.textContent = `(${Number(counts[el.dataset.count] || 0)})`; });
+        $('statTickets').textContent = Number(counts.aberto || 0).toLocaleString('pt-BR');
+        setBadge('navBadgeSupport', Number(counts.aberto || 0));
+    }
+}
+
+async function loadSupport(page = support.page) {
+    support.page = page;
+    const list = $('supportList');
+    list.innerHTML = '<p class="text-gray-600 text-sm"><i class="fas fa-spinner fa-spin mr-2"></i>Carregando...</p>';
+    $('supportPager').innerHTML = '';
+    try {
+        const params = new URLSearchParams({ page: String(page) });
+        if (support.status) params.set('status', support.status);
+        if (support.q) params.set('q', support.q);
+        const res = await api(`/api/admin/support?${params}`);
+        paintSupportTabs(res.counts);
+        if (!res.data.length) {
+            list.innerHTML = `<p class="text-gray-500 text-sm bg-gray-50 rounded-lg p-4 text-center">${support.q ? `Nada encontrado para "${escapeHtml(support.q)}".` : 'Nenhuma mensagem aqui.'}</p>`;
+            return;
+        }
+        list.innerHTML = res.data.map((t) => `
+            <button type="button" data-ticket="${escapeHtml(t.id)}" class="w-full text-left rounded-lg p-3 border ${support.selected === String(t.id) ? 'border-blue-500 bg-blue-50' : 'border-gray-200 bg-white hover:border-blue-300'}">
+                <div class="flex flex-wrap items-center gap-2 mb-1">
+                    <span class="font-mono text-xs font-bold text-gray-900">${escapeHtml(t.protocol)}</span>
+                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${SUPPORT_BADGE[t.status] || ''}">${escapeHtml(t.statusLabel)}</span>
+                    <span class="text-[11px] text-gray-400 ml-auto">${escapeHtml(shortDateTime(t.lastMessageAt))}</span>
+                </div>
+                <p class="text-sm font-semibold text-gray-900 truncate">${escapeHtml(t.socialName || t.name)} <span class="font-normal text-gray-500">· ${escapeHtml(t.subjectLabel)}</span></p>
+                <p class="text-xs text-gray-500 truncate">${t.lastFrom === 'equipe' ? '<i class="fas fa-reply mr-1"></i>' : ''}${escapeHtml(t.lastPreview)}</p>
+            </button>`).join('');
+        if (res.pages > 1) {
+            const btn = (p, label, disabled) => `<button type="button" data-support-page="${p}" ${disabled ? 'disabled' : ''} class="px-3 py-1 rounded-lg ${disabled ? 'bg-gray-100 text-gray-400' : 'bg-blue-600 text-white hover:bg-blue-700'}">${label}</button>`;
+            $('supportPager').innerHTML = `${btn(page - 1, '← Anterior', page <= 1)}<span class="text-gray-500">página ${page} de ${res.pages}</span>${btn(page + 1, 'Próxima →', page >= res.pages)}`;
+        }
+    } catch (error) {
+        list.innerHTML = `<p class="text-red-600 text-sm">Erro ao carregar atendimentos: ${escapeHtml(error.message)}</p>`;
+    }
+}
+
+function renderTicket(t) {
+    const phone = String(t.phone || '').replace(/\D/g, '');
+    const greeting = `Olá, ${(t.socialName || t.name).split(' ')[0]}! Aqui é a equipe RaffleHub, sobre o atendimento ${t.protocol}.`;
+    const wa = phone ? `https://wa.me/55${phone}?text=${encodeURIComponent(greeting)}` : '';
+    const mail = t.email ? `mailto:${encodeURIComponent(t.email)}?subject=${encodeURIComponent(`Atendimento ${t.protocol}`)}&body=${encodeURIComponent(`${greeting}\n\n`)}` : '';
+    const closed = t.status === 'fechado';
+
+    $('supportDetail').innerHTML = `
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+            <span class="font-mono font-bold text-gray-900">${escapeHtml(t.protocol)}</span>
+            <span class="text-xs font-bold px-2 py-0.5 rounded-full ${SUPPORT_BADGE[t.status] || ''}">${escapeHtml(t.statusLabel)}</span>
+            <span class="text-xs text-gray-400">aberto em ${escapeHtml(new Date(t.createdAt).toLocaleString('pt-BR'))}</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm mb-3">
+            <div><span class="text-gray-500">Cliente:</span> <strong class="text-gray-900">${escapeHtml(t.name)}</strong>
+                ${t.socialName ? `<br><span class="text-gray-500">Nome social:</span> <strong>${escapeHtml(t.socialName)}</strong>` : ''}
+                ${t.customerCode ? ` <span class="text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full">${escapeHtml(t.customerCode)}</span>` : ' <span class="text-xs text-gray-400">(visitante)</span>'}</div>
+            <div><span class="text-gray-500">Assunto:</span> ${escapeHtml(t.subjectLabel)}${t.raffle ? `<br><span class="text-gray-500">Rifa:</span> ${escapeHtml(t.raffle.title)}` : ''}</div>
+            <div><span class="text-gray-500">Telefone:</span> ${phone ? escapeHtml(formatPhone(phone)) : '—'}</div>
+            <div class="break-all"><span class="text-gray-500">E-mail:</span> ${t.email ? escapeHtml(t.email) : '—'}</div>
+        </div>
+        <div class="flex flex-wrap gap-2 mb-4">
+            ${wa ? `<a href="${escapeHtml(wa)}" target="_blank" rel="noopener noreferrer" class="bg-green-600 hover:bg-green-700 text-white text-sm px-3 py-1.5 rounded-lg"><i class="fab fa-whatsapp mr-1"></i>WhatsApp</a>` : ''}
+            ${mail ? `<a href="${escapeHtml(mail)}" class="bg-gray-700 hover:bg-gray-800 text-white text-sm px-3 py-1.5 rounded-lg"><i class="fas fa-envelope mr-1"></i>E-mail</a>` : ''}
+            ${t.customerId ? `<button type="button" data-action="copy" data-value="${escapeHtml(t.customerId)}" class="bg-gray-100 hover:bg-gray-200 text-gray-800 text-sm px-3 py-1.5 rounded-lg"><i class="fas fa-copy mr-1"></i>ID do cliente</button>` : ''}
+            <button type="button" data-support-action="${closed ? 'reopen' : 'close'}" class="ml-auto ${closed ? 'bg-amber-500 hover:bg-amber-600' : 'bg-gray-200 hover:bg-gray-300 text-gray-800'} ${closed ? 'text-white' : ''} text-sm px-3 py-1.5 rounded-lg">
+                <i class="fas ${closed ? 'fa-undo' : 'fa-check'} mr-1"></i>${closed ? 'Reabrir' : 'Encerrar'}
+            </button>
+        </div>
+        <div id="supportThread" class="space-y-3 max-h-80 overflow-y-auto pr-1 mb-4">
+            ${t.messages.map((m) => `
+                <div class="flex ${m.from === 'equipe' ? 'justify-end' : 'justify-start'}">
+                    <div class="max-w-[85%] rounded-2xl px-4 py-2 text-sm break-words ${m.from === 'equipe' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-800 border border-gray-200'}"><p class="text-[11px] font-semibold mb-0.5 ${m.from === 'equipe' ? 'text-blue-100' : 'text-gray-500'}">${m.from === 'equipe' ? `Equipe${m.admin ? ` (${escapeHtml(m.admin)})` : ''}` : 'Cliente'} · ${escapeHtml(shortDateTime(m.at))}</p><span class="whitespace-pre-wrap">${escapeHtml(m.text)}</span></div>
+                </div>`).join('')}
+        </div>
+        <textarea id="supportReplyText" rows="3" maxlength="2000" class="field mb-2" placeholder="Escreva a resposta (o cliente vê no site)"></textarea>
+        <div id="supportReplyStatus" class="mb-2"></div>
+        <div class="flex flex-wrap gap-2">
+            <button type="button" data-support-action="reply" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium"><i class="fas fa-paper-plane mr-2"></i>Enviar resposta</button>
+            <button type="button" data-support-action="reply-close" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg font-medium"><i class="fas fa-check-double mr-2"></i>Responder e encerrar</button>
+        </div>`;
+    const thread = $('supportThread');
+    thread.scrollTop = thread.scrollHeight;
+}
+
+async function openTicket(id) {
+    support.selected = String(id);
+    $('supportDetail').innerHTML = '<p class="text-gray-600 text-sm"><i class="fas fa-spinner fa-spin mr-2"></i>Carregando conversa...</p>';
+    document.querySelectorAll('#supportList [data-ticket]').forEach((b) => {
+        const on = b.dataset.ticket === support.selected;
+        b.classList.toggle('border-blue-500', on); b.classList.toggle('bg-blue-50', on);
+        b.classList.toggle('border-gray-200', !on); b.classList.toggle('bg-white', !on);
+    });
+    try {
+        const { data } = await api(`/api/admin/support/${encodeURIComponent(id)}`);
+        renderTicket(data);
+    } catch (error) {
+        $('supportDetail').innerHTML = `<p class="text-red-600 text-sm">Erro: ${escapeHtml(error.message)}</p>`;
+    }
+}
+
+$('supportTabs').addEventListener('click', (e) => {
+    const b = e.target.closest('.support-tab');
+    if (!b) return;
+    support.status = b.dataset.status;
+    paintSupportTabs();
+    loadSupport(1);
+});
+$('supportSearch').addEventListener('input', () => {
+    clearTimeout(support.timer);
+    support.timer = setTimeout(() => { support.q = $('supportSearch').value.trim(); loadSupport(1); }, 350);
+});
+$('reloadSupportBtn').addEventListener('click', () => { loadSupport(support.page); if (support.selected) openTicket(support.selected); });
+$('supportList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ticket]');
+    if (b) openTicket(b.dataset.ticket);
+});
+$('supportPager').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-support-page]');
+    if (b && !b.disabled) loadSupport(Number(b.dataset.supportPage));
+});
+$('supportDetail').addEventListener('click', async (e) => {
+    const copy = e.target.closest('button[data-action="copy"]');
+    if (copy) return copyText(copy.dataset.value);
+    const btn = e.target.closest('button[data-support-action]');
+    if (!btn || !support.selected) return;
+    const action = btn.dataset.supportAction;
+    btn.disabled = true;
+    try {
+        let res;
+        if (action === 'reply' || action === 'reply-close') {
+            const text = $('supportReplyText').value.trim();
+            if (text.length < 2) { showStatus('supportReplyStatus', 'Escreva a resposta', 'error'); return; }
+            res = await api(`/api/admin/support/${encodeURIComponent(support.selected)}/reply`, { method: 'POST', body: { text, close: action === 'reply-close' } });
+        } else {
+            if (action === 'close' && !confirm('Encerrar este atendimento? O cliente não poderá mais responder nele.')) return;
+            res = await api(`/api/admin/support/${encodeURIComponent(support.selected)}`, { method: 'PATCH', body: { status: action === 'close' ? 'fechado' : 'aberto' } });
+        }
+        renderTicket(res.data);
+        notify(res.message, 'success');
+        loadSupport(support.page);
+    } catch (error) {
+        showStatus('supportReplyStatus', error.message, 'error');
+    } finally {
+        btn.disabled = false;
     }
 });
 

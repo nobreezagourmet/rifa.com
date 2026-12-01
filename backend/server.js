@@ -14,6 +14,7 @@ const paymentRoutes = require('./routes/paymentRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const raffleRoutes = require('./routes/raffleRoutes');
 const customerRoutes = require('./routes/customerRoutes');
+const supportRoutes = require('./routes/supportRoutes');
 const { getSiteSettings } = require('./controllers/settingsController');
 const { securityHeaders, adminCsp, limits } = require('./middleware/security');
 const { startReservationJanitor } = require('./services/reservationService');
@@ -30,7 +31,8 @@ for (const name of ['MONGO_URI', 'JWT_SECRET']) {
 // Em produção o servidor se recusa a subir com segredo fraco.
 const weakSecrets = [
     ['JWT_SECRET', 32],
-    ['XFLOW_WEBHOOK_SECRET', 16],
+    ['ALPHAHUB_WEBHOOK_SECRET', 16],
+    ['TOTP_ENCRYPTION_KEY', 32],
 ].filter(([name, min]) => process.env[name] && process.env[name].length < min);
 for (const [name, min] of weakSecrets) {
     const msg = `${name} tem menos de ${min} caracteres. Gere um novo: node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`;
@@ -53,9 +55,24 @@ if (!process.env.TURNSTILE_SECRET_KEY) {
     console.warn(`⚠️  ${msg}`);
 }
 // As credenciais do gateway vão nessa conexão: em produção, só https
-if (isProduction && process.env.XFLOW_API_URL && !/^https:\/\//i.test(process.env.XFLOW_API_URL)) {
-    console.error('❌ FATAL: XFLOW_API_URL precisa começar com https:// (as credenciais do gateway iriam sem criptografia)');
+if (isProduction && process.env.ALPHAHUB_API_URL && !/^https:\/\//i.test(process.env.ALPHAHUB_API_URL)) {
+    console.error('❌ FATAL: ALPHAHUB_API_URL precisa começar com https:// (a chave do gateway iria sem criptografia)');
     process.exit(1);
+}
+// Gateway ligado sem segredo do webhook = o site gera PIX, o cliente paga e as
+// cotas NUNCA são entregues (todo webhook seria recusado).
+if (isProduction && process.env.ALPHAHUB_SECRET_KEY && !process.env.ALPHAHUB_WEBHOOK_SECRET) {
+    console.error('❌ FATAL: ALPHAHUB_SECRET_KEY definida sem ALPHAHUB_WEBHOOK_SECRET: pagamentos seriam cobrados e nunca confirmados');
+    process.exit(1);
+}
+// A chave pública (pk_) é só leitura: com ela nenhum PIX seria gerado
+if (process.env.ALPHAHUB_SECRET_KEY && /^pk_/i.test(process.env.ALPHAHUB_SECRET_KEY)) {
+    const msg = 'ALPHAHUB_SECRET_KEY recebeu a chave PÚBLICA (pk_...). Use a chave secreta (sk_live_...).';
+    if (isProduction) {
+        console.error(`❌ FATAL: ${msg}`);
+        process.exit(1);
+    }
+    console.warn(`⚠️  ${msg}`);
 }
 const app = express();
 
@@ -172,6 +189,7 @@ app.use('/api/payment', paymentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/raffles', raffleRoutes);
 app.use('/api/customers', customerRoutes);
+app.use('/api/support', supportRoutes);
 app.get('/api/settings', getSiteSettings);
 
 app.use('/api', (req, res) => {
@@ -212,7 +230,9 @@ app.use((err, req, res, next) => {
         message = 'Identificador inválido';
     } else if (err.code === 11000) {
         status = 409;
-        message = `Registro duplicado: ${Object.keys(err.keyValue || {}).join(', ')}`;
+        // Sem nomes de campos/índices na resposta (revelam a estrutura do banco)
+        console.warn(`[409] duplicado em ${req.method} ${req.originalUrl.split('?')[0]}: ${Object.keys(err.keyValue || {}).join(', ')}`);
+        message = 'Registro duplicado. Atualize a página e tente novamente.';
     } else if (err.code === 'LIMIT_FILE_SIZE') {
         status = 400;
         message = 'Arquivo muito grande. Tamanho máximo: 10MB';

@@ -1,7 +1,7 @@
 const asyncHandler = require('express-async-handler');
 const User = require('../models/User');
 
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const { escapeRegex } = require('../utils/http');
 
 // Filtro de busca por nome, e-mail, telefone ou código (LED-000123)
 const buildSearch = (raw) => {

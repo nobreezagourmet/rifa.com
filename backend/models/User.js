@@ -40,6 +40,13 @@ const userSchema = mongoose.Schema({
         required: true,
         trim: true,
     },
+    // CPF (só dígitos), pedido na primeira compra porque o gateway PIX exige.
+    // Dado pessoal: não sai do banco em consultas comuns (select: false).
+    cpf: {
+        type: String,
+        default: null,
+        select: false,
+    },
     // Hash da senha: nunca sai do banco, a não ser quando pedido explicitamente
     // com .select('+password') (login e ações que conferem a senha).
     password: {

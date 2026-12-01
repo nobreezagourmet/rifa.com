@@ -1,9 +1,9 @@
 // Simulador LOCAL do gateway PIX (somente teste) — porta 5056.
-// Faz o papel da XFLOW: gera um "PIX" de mentira e, quando você clica em
-// "Simular pagamento", envia ao backend o webhook assinado com o transactionId
-// do pedido, exatamente como o gateway real faria.
+// Faz o papel da AlphaHub: gera um "PIX" de mentira e, quando você clica em
+// "Simular pagamento", envia ao backend o webhook assinado (X-Webhook-Signature)
+// no mesmo formato do gateway real.
 // Uso (na pasta backend):  npm run dev:pay      → http://127.0.0.1:5056
-// No backend/.env local: XFLOW_API_URL=http://127.0.0.1:5056/v1
+// No backend/.env local: ALPHAHUB_API_URL=http://127.0.0.1:5056/api/api
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
@@ -18,7 +18,7 @@ if (process.env.NODE_ENV === 'production') {
 
 const PORT = 5056;
 const BACKEND_URL = `http://127.0.0.1:${process.env.PORT || 5000}`;
-const SECRET = process.env.XFLOW_WEBHOOK_SECRET;
+const SECRET = process.env.ALPHAHUB_WEBHOOK_SECRET;
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const readBody = (req) => new Promise((resolve) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => resolve(b)); });
@@ -29,7 +29,7 @@ const sendWebhook = async (payload) => {
     const signature = crypto.createHmac('sha256', SECRET).update(body).digest('hex');
     const res = await fetch(`${BACKEND_URL}/api/payment/webhook`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-xflow-signature': signature },
+        headers: { 'Content-Type': 'application/json', 'X-Webhook-Signature': signature, 'User-Agent': 'alphahub-webhook/1.0' },
         body,
     });
     const data = await res.json().catch(() => ({}));
@@ -43,7 +43,7 @@ const listOrders = (db) => db.collection('orders').aggregate([
     { $lookup: { from: 'users', localField: 'userId', foreignField: '_id', as: 'user' } },
 ]).toArray();
 
-const STATUS = { pending: ['Aguardando pagamento', '#92400e', '#fef3c7'], paid: ['Pago', '#065f46', '#d1fae5'], expired: ['Expirado', '#374151', '#e5e7eb'], cancelled: ['Cancelado', '#991b1b', '#fee2e2'] };
+const STATUS = { pending: ['Aguardando pagamento', '#92400e', '#fef3c7'], paid: ['Pago', '#065f46', '#d1fae5'], expired: ['Expirado', '#374151', '#e5e7eb'], cancelled: ['Cancelado', '#991b1b', '#fee2e2'], refunded: ['Estornado', '#6b21a8', '#f3e8ff'] };
 
 const page = (orders, message) => `<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -62,14 +62,14 @@ const page = (orders, message) => `<!DOCTYPE html>
 </style></head><body><main>
 <h1>Simulador do gateway PIX</h1>
 <div class="warn">⚠️ Ferramenta de TESTE LOCAL. Ela faz o papel do banco: ao clicar, envia ao backend o webhook
-assinado (HMAC) com o <b>transactionId</b> do pedido, como a XFLOW faria. Não existe em produção.</div>
+assinado (HMAC) com o <b>transaction_code</b> do pedido, como a AlphaHub faria. Não existe em produção.</div>
 ${message ? `<div class="ok">${esc(message)}</div>` : ''}
 <p><a href="/">Atualizar</a> · Faça uma compra no site: <a href="http://localhost:3000">localhost:3000</a></p>
 <h2>Últimos pedidos (${orders.length})</h2>
 ${orders.length === 0 ? '<p>Nenhum pedido ainda.</p>' : ''}
 ${orders.map((o) => {
     const [label, fg, bg] = STATUS[o.status] || [o.status, '#111', '#eee'];
-    const late = o.status !== 'pending' && o.status !== 'paid';
+    const late = o.status !== 'pending' && o.status !== 'paid' && o.status !== 'refunded';
     return `<div class="card">
   <span class="tag" style="color:${fg};background:${bg}">${esc(label)}</span>
   <strong>${esc(o.user[0] ? o.user[0].name : 'usuário removido')}</strong> (${esc(o.user[0] ? o.user[0].email : '')})<br>
@@ -78,10 +78,15 @@ ${orders.map((o) => {
   ${o.shortfall ? `<br><small style="color:#b91c1c">Faltaram ${o.shortfall} cota(s): reembolsar</small>` : ''}
   ${o.replacedNumbers && o.replacedNumbers.length ? `<br><small>Substituídos (pagamento atrasado): ${esc(o.replacedNumbers.join(', '))}</small>` : ''}
   <div class="nums">${esc((o.numbers || []).join(', '))}</div>
-  ${o.status !== 'paid' ? `<form method="post" action="/simular" style="display:inline">
+  ${o.status !== 'paid' && o.status !== 'refunded' ? `<form method="post" action="/simular" style="display:inline">
     <input type="hidden" name="tx" value="${esc(o.transactionId)}">
     <button class="pay" name="status" value="approved">${late ? 'Simular pagamento ATRASADO' : 'Simular pagamento aprovado'}</button>
-    ${o.status === 'pending' ? '<button class="fail" name="status" value="cancelled">Simular PIX cancelado</button>' : ''}
+    ${o.status === 'pending' ? '<button class="fail" name="status" value="expired">Simular PIX expirado</button>' : ''}
+  </form>` : ''}
+  ${o.status === 'paid' ? `<form method="post" action="/simular" style="display:inline">
+    <input type="hidden" name="tx" value="${esc(o.transactionId)}">
+    <button class="fail" name="status" value="refunded">Simular estorno</button>
+    <button class="fail" name="status" value="med">Simular MED</button>
   </form>` : ''}
 </div>`;
 }).join('')}
@@ -103,22 +108,50 @@ ${orders.map((o) => {
                 return sendJson(res, 403, { message: 'origem não permitida' });
             }
 
-            if (req.method === 'POST' && url.pathname === '/v1/pix/payments') {
+            // Mesmo endpoint e formato de resposta da AlphaHub (POST /api/api/pix)
+            if (req.method === 'POST' && url.pathname === '/api/api/pix') {
+                if (!String(req.headers['x-api-key'] || '').startsWith('sk_')) {
+                    return sendJson(res, 401, { success: false, error: 'Chave inválida', error_code: 'API-401' });
+                }
                 const p = JSON.parse((await readBody(req)) || '{}');
-                console.log(`[gateway] PIX de teste: R$ ${p.amount} — ${p.description}`);
-                return sendJson(res, 200, {
-                    transaction_id: `tx_local_${p.order_id}`,
-                    pix_copy_paste: `PIX-DE-TESTE-LOCAL-NAO-PAGAR-${p.order_id}`,
-                    qr_code_base64: null,
+                const missing = ['amount', 'customer_name', 'customer_email', 'customer_phone', 'customer_document'].filter((k) => !p[k]);
+                if (missing.length) {
+                    return sendJson(res, 400, { success: false, error: `Campos obrigatórios: ${missing.join(', ')}`, error_code: 'API-400' });
+                }
+                const id = `tx_local_${crypto.randomBytes(10).toString('hex')}`;
+                console.log(`[gateway] PIX de teste: R$ ${p.amount} — ${p.product_name} (${p.product_description})`);
+                const now = Date.now();
+                return sendJson(res, 201, {
+                    success: true,
+                    data: {
+                        id,
+                        status: 'PENDING',
+                        amount: p.amount,
+                        currency: 'BRL',
+                        paymentMethod: 'pix',
+                        createdAt: new Date(now).toISOString(),
+                        expiresAt: new Date(now + 30 * 60000).toISOString(),
+                        pix: { qrCode: { emv: `PIX-DE-TESTE-LOCAL-NAO-PAGAR-${id}`, image: null } },
+                    },
                 });
             }
 
             if (req.method === 'POST' && url.pathname === '/simular') {
                 const form = new URLSearchParams(await readBody(req));
                 const tx = form.get('tx');
-                const status = form.get('status') === 'cancelled' ? 'cancelled' : 'approved';
+                const status = ['expired', 'refunded', 'med'].includes(form.get('status')) ? form.get('status') : 'approved';
                 const order = await db.collection('orders').findOne({ transactionId: tx });
-                const result = await sendWebhook({ transactionId: tx, status, amount: order ? order.amount : undefined });
+                // Formato do webhook da AlphaHub (valores em reais, como texto)
+                const result = await sendWebhook({
+                    event: status,
+                    order: {
+                        transaction_code: tx,
+                        status,
+                        amount: order ? Number(order.amount).toFixed(2) : undefined,
+                        payment_method: 'pix',
+                    },
+                    timestamp: new Date().toISOString(),
+                });
                 const msg = `Webhook "${status}" enviado para ${tx}: backend respondeu ${result}`;
                 console.log(`[gateway] ${msg}`);
                 res.writeHead(303, { Location: `/?resultado=${encodeURIComponent(msg)}` });

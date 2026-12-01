@@ -8,6 +8,7 @@ const {
     getSwaps,
     previewDraw,
     confirmDraw,
+    lookupNumber,
     createRaffle,
     getRaffleBuyers,
     getCustomerNumbers,
@@ -15,6 +16,8 @@ const {
 } = require('../controllers/adminController');
 const { uploadSiteImage, removeSiteImage } = require('../controllers/settingsController');
 const twoFactor = require('../controllers/twoFactorController');
+const support = require('../controllers/supportController');
+const { getNotifications } = require('../controllers/notificationController');
 const { limits } = require('../middleware/security');
 
 // Todas as rotas deste arquivo exigem login de administrador
@@ -27,11 +30,13 @@ router.post('/2fa/enable', limits.twoFactor, twoFactor.enable);
 router.post('/2fa/disable', limits.twoFactor, twoFactor.disable);
 
 router.get('/stats', getStats);
+router.get('/notifications', getNotifications);
 router.get('/refunds', getRefunds);
 
 router.post('/create-raffle', upload.single('image'), createRaffle);
 router.get('/raffle/:id/buyers', getRaffleBuyers);
 router.get('/raffle/:id/draw', previewDraw);
+router.get('/number', lookupNumber);
 router.post('/raffle/:id/draw', confirmDraw);
 router.get('/customer/:id/numbers', getCustomerNumbers);
 
@@ -41,5 +46,11 @@ router.delete('/settings/:kind', removeSiteImage);
 
 router.post('/swap-quota', swapQuota);
 router.get('/swaps', getSwaps);
+
+// Atendimento (Fale conosco)
+router.get('/support', support.adminList);
+router.get('/support/:id', support.adminGet);
+router.post('/support/:id/reply', support.adminReply);
+router.patch('/support/:id', support.adminSetStatus);
 
 module.exports = router;

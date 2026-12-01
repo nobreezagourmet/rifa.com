@@ -4,58 +4,139 @@ const Raffle = require('../models/Raffle');
 const Quota = require('../models/Quota');
 const User = require('../models/User');
 const QuotaSwap = require('../models/QuotaSwap');
+const SupportTicket = require('../models/SupportTicket');
 const Order = require('../models/Order');
 const { deleteImage } = require('../middleware/uploadMiddleware');
 const { formatRaffle } = require('./raffleController');
 const { closeOrder } = require('../services/reservationService');
+const { audit } = require('../utils/audit');
+const { httpError, isObjectIdString } = require('../utils/http');
+const { roundCents, refundAmount, PENDING_REFUND_FILTER } = require('../utils/money');
 
 const DEFAULT_PACKAGES = [10, 50, 100, 500];
 
-// @desc    Estatísticas do painel
+// Dia no fuso do Brasil ("2026-12-01"), usado para agrupar as vendas por dia
+const TZ = 'America/Sao_Paulo';
+const DAY_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const dayKey = (date) => DAY_FMT.format(date);
+const withAvgTicket = (d) => ({ ...d, avgTicket: d.orders ? roundCents(d.revenue / d.orders) : 0 });
+const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+// @desc    Estatísticas do painel (Visão geral)
 // @route   GET /api/admin/stats
 // @access  Private/Admin
 const getStats = asyncHandler(async (req, res) => {
-    const [totalRaffles, activeRaffles, totalUsers, quotasAgg, soldQuotas] = await Promise.all([
+    const now = new Date();
+    const since = new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000);
+
+    const [totalRaffles, activeRaffles, customers, quotasAgg, soldQuotas, openTickets,
+        [paidAgg], pendingOrders, refunds, usersRecent] = await Promise.all([
         Raffle.countDocuments(),
         Raffle.countDocuments({ isActive: true }),
-        User.countDocuments(),
+        User.countDocuments({ isAdmin: false }),
         Raffle.aggregate([{ $group: { _id: null, total: { $sum: '$totalQuotas' } } }]),
         Quota.countDocuments({ status: 'sold' }),
+        SupportTicket.countDocuments({ status: 'aberto' }),
+        // Pedidos pagos (estornados não contam: deixam de ser "paid"): total geral e por dia, numa só leitura
+        Order.aggregate([
+            { $match: { status: 'paid' } },
+            {
+                $facet: {
+                    total: [{ $group: { _id: null, revenue: { $sum: '$amount' } } }],
+                    daily: [
+                        { $match: { paidAt: { $gte: since } } },
+                        {
+                            $group: {
+                                _id: { $dateToString: { format: '%Y-%m-%d', date: '$paidAt', timezone: TZ } },
+                                revenue: { $sum: '$amount' },
+                                orders: { $sum: 1 },
+                                quotas: { $sum: { $subtract: ['$quantity', { $ifNull: ['$shortfall', 0] }] } },
+                            },
+                        },
+                    ],
+                },
+            },
+        ]),
+        Order.countDocuments({ status: 'pending', expiresAt: { $gt: now } }),
+        Order.countDocuments(PENDING_REFUND_FILTER),
+        User.find({ isAdmin: false, createdAt: { $gte: since } }).select('createdAt').lean(),
     ]);
+
+    const byDay = new Map(paidAgg.daily.map((d) => [d._id, d]));
+    const newUsersByDay = new Map();
+    usersRecent.forEach((u) => { const k = dayKey(u.createdAt); newUsersByDay.set(k, (newUsersByDay.get(k) || 0) + 1); });
+
+    // Últimos 7 dias (do mais antigo para hoje)
+    const week = [];
+    for (let i = 6; i >= 0; i -= 1) {
+        const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+        const key = dayKey(d);
+        const row = byDay.get(key) || {};
+        const weekday = new Date(`${key}T12:00:00Z`).getUTCDay();
+        week.push({
+            date: key,
+            label: WEEKDAYS[weekday],
+            revenue: roundCents(row.revenue),
+            orders: row.orders || 0,
+            quotas: row.quotas || 0,
+            newCustomers: newUsersByDay.get(key) || 0,
+        });
+    }
 
     res.json({
         success: true,
         data: {
             totalRaffles,
             activeRaffles,
-            totalUsers,
+            customers,
             totalQuotas: quotasAgg[0] ? quotasAgg[0].total : 0,
             soldQuotas,
+            openTickets,
+            pendingOrders,
+            refunds,
+            today: withAvgTicket(week[6]),
+            yesterday: withAvgTicket(week[5]),
+            week,
+            weekRevenue: roundCents(week.reduce((s, d) => s + d.revenue, 0)),
+            totalRevenue: roundCents(paidAgg.total[0] ? paidAgg.total[0].revenue : 0),
         },
     });
 });
 
-const httpError = (status, message) => Object.assign(new Error(message), { status });
+
+const isNumberString = (v) => (typeof v === 'string' || typeof v === 'number') && /^\d{1,7}$/.test(String(v).trim());
 
 // @desc    Troca (permuta 1 por 1) de números entre dois clientes da mesma rifa.
 //          O número A vai para o cliente B e o número B vai para o cliente A:
 //          cada cliente continua com exatamente a mesma quantidade de cotas.
-//          Só números já pagos podem ser trocados, e toda troca fica no histórico.
+//          Regras: só números pagos; só com as VENDAS ABERTAS (depois de encerrar as
+//          vendas o resultado pode já ser conhecido, e trocar seria escolher o
+//          ganhador); motivo obrigatório; tudo fica no histórico.
 // @route   POST /api/admin/swap-quota
 // @access  Private/Admin
 const swapQuota = asyncHandler(async (req, res) => {
     const { raffleId, userAId, numberA, userBId, numberB } = req.body;
+    const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().replace(/\s+/g, ' ') : '';
 
     if (!raffleId || !userAId || !numberA || !userBId || !numberB) {
         res.status(400);
         throw new Error('A troca é sempre 1 por 1: informe a rifa, os dois clientes e um número de cada um');
     }
 
+    // Só strings no formato exato (nada de objetos/operadores vindos do JSON)
     for (const id of [raffleId, userAId, userBId]) {
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!isObjectIdString(id)) {
             res.status(400);
-            throw new Error(`ID inválido: ${id}`);
+            throw new Error('ID inválido: use o ID copiado da lista de rifas/clientes');
         }
+    }
+    if (!isNumberString(numberA) || !isNumberString(numberB)) {
+        res.status(400);
+        throw new Error('Os números da troca devem ter só dígitos');
+    }
+    if (reason.length < 5 || reason.length > 300) {
+        res.status(400);
+        throw new Error('Informe o motivo da troca (5 a 300 caracteres): ele fica registrado no histórico');
     }
 
     if (String(userAId) === String(userBId)) {
@@ -68,9 +149,11 @@ const swapQuota = asyncHandler(async (req, res) => {
         res.status(404);
         throw new Error('Rifa não encontrada');
     }
-    if (raffle.status === 'completed') {
+    if (raffle.status !== 'active') {
         res.status(409);
-        throw new Error('Esta rifa já foi sorteada: não é mais possível trocar números');
+        throw new Error(raffle.status === 'completed'
+            ? 'Esta rifa já foi sorteada: não é mais possível trocar números'
+            : 'As vendas desta rifa estão encerradas: trocas só são permitidas com a rifa ativa (antes do resultado)');
     }
 
     // As cotas são gravadas com zeros à esquerda (ex.: "0005"); aceita "5".
@@ -85,9 +168,13 @@ const swapQuota = asyncHandler(async (req, res) => {
     const session = await mongoose.startSession();
     try {
         await session.withTransaction(async () => {
+            // Status relido dentro da transação: a rifa pode ter sido encerrada agora
+            const open = await Raffle.exists({ _id: raffle._id, status: 'active' }).session(session);
+            if (!open) throw httpError(409, 'As vendas desta rifa acabaram de ser encerradas: troca cancelada');
+
             const [qa, qb] = await Promise.all([
-                Quota.findOne({ raffleId, number: na }).session(session),
-                Quota.findOne({ raffleId, number: nb }).session(session),
+                Quota.findOne({ raffleId: raffle._id, number: na }).session(session),
+                Quota.findOne({ raffleId: raffle._id, number: nb }).session(session),
             ]);
 
             if (!qa || String(qa.ownerId) !== String(userAId)) throw httpError(404, `O número ${na} não pertence ao cliente A`);
@@ -96,16 +183,27 @@ const swapQuota = asyncHandler(async (req, res) => {
                 throw httpError(409, 'Só números já pagos podem ser trocados');
             }
 
+            // O vínculo com o pedido acompanha o novo dono: um estorno futuro do
+            // pedido de A retira de A o número que ele recebeu — nunca o que foi para B.
+            const moveTo = (newOwner, orderId) => (orderId
+                ? { $set: { ownerId: newOwner, orderId } }
+                : { $set: { ownerId: newOwner }, $unset: { orderId: 1 } });
+            const moveA = moveTo(qb.ownerId, qb.orderId); // número de A vai para B
+            const moveB = moveTo(qa.ownerId, qa.orderId); // número de B vai para A
+
             // Atualizações condicionais: se algo mudou no meio do caminho, nada é alterado
             const [ra, rb] = await Promise.all([
-                Quota.updateOne({ _id: qa._id, ownerId: userAId, status: 'sold' }, { $set: { ownerId: userBId } }, { session }),
-                Quota.updateOne({ _id: qb._id, ownerId: userBId, status: 'sold' }, { $set: { ownerId: userAId } }, { session }),
+                Quota.updateOne({ _id: qa._id, ownerId: qa.ownerId, status: 'sold' }, moveA, { session }),
+                Quota.updateOne({ _id: qb._id, ownerId: qb.ownerId, status: 'sold' }, moveB, { session }),
             ]);
             if (ra.modifiedCount !== 1 || rb.modifiedCount !== 1) {
                 throw httpError(409, 'Os números mudaram durante a troca. Atualize e tente novamente.');
             }
 
-            await QuotaSwap.create([{ raffleId, adminId: req.user._id, userA: userAId, numberA: na, userB: userBId, numberB: nb }], { session });
+            await QuotaSwap.create([{
+                kind: 'admin', raffleId: raffle._id, adminId: req.user._id,
+                userA: qa.ownerId, numberA: na, userB: qb.ownerId, numberB: nb, reason,
+            }], { session });
         });
     } catch (error) {
         res.status(error.status || 400);
@@ -131,12 +229,21 @@ const loadDrawTarget = async (req, res, rawNumber) => {
         res.status(404);
         throw new Error('Rifa não encontrada');
     }
-    const digits = String(rawNumber || '').trim();
-    if (!/^\d+$/.test(digits)) {
+    // Aceita o número colado com espaços, pontos ou "Nº": só os dígitos contam
+    const digits = String(rawNumber || '').replace(/\D/g, '');
+    if (!digits) {
         res.status(400);
         throw new Error('Informe o número sorteado (somente dígitos)');
     }
     const width = String(raffle.totalQuotas).length;
+    // Rifa de 10/100/1.000/.../100.000 cotas (10^k): valem os ÚLTIMOS k dígitos do
+    // resultado da Loteria, e "0...0" corresponde ao último número (00000 → 100000).
+    // Ex.: rifa de 100 cotas, bilhete 54321 → número 021. Regra no regulamento.
+    if (/^10+$/.test(String(raffle.totalQuotas))) {
+        const k = width - 1;
+        const last = digits.slice(-k);
+        return { raffle, number: /^0+$/.test(last) ? String(raffle.totalQuotas) : last.padStart(width, '0') };
+    }
     if (digits.replace(/^0+/, '').length > width) {
         res.status(404);
         throw new Error(`O número ${digits} não existe nesta rifa (vai até ${String(raffle.totalQuotas).padStart(width, '0')})`);
@@ -147,6 +254,25 @@ const loadDrawTarget = async (req, res, rawNumber) => {
 // @desc    Etapa 1 do sorteio: verifica de quem é o número (não altera nada)
 // @route   GET /api/admin/raffle/:id/draw?number=42
 // @access  Private/Admin
+// Dono de um número como o painel mostra (sorteio e busca de número)
+const ownerDto = (u) => (u ? { id: u._id, name: u.name, email: u.email, phone: u.phone, formattedLeadId: u.getFormattedLeadId() } : null);
+
+// Motivo pelo qual a rifa ainda não pode ser sorteada (null = pode)
+const drawBlocker = (raffle) => {
+    if (raffle.status === 'completed') return 'Esta rifa já foi sorteada.';
+    if (raffle.status === 'active' || raffle.isActive) {
+        return 'As vendas ainda estão abertas. Desative a rifa (encerrar vendas) ANTES de o resultado ser divulgado e só depois sorteie.';
+    }
+    return null;
+};
+
+// O número vencedor precisa ter sido comprado ANTES do encerramento das vendas
+const boughtBeforeClose = async (quota, raffle, session) => {
+    if (!quota.orderId || !raffle.salesClosedAt) return true; // cotas antigas, sem vínculo
+    const order = await Order.findById(quota.orderId).select('createdAt status').session(session || null);
+    return Boolean(order) && order.status === 'paid' && order.createdAt <= raffle.salesClosedAt;
+};
+
 const previewDraw = asyncHandler(async (req, res) => {
     const { raffle, number } = await loadDrawTarget(req, res, req.query.number);
 
@@ -156,11 +282,17 @@ const previewDraw = asyncHandler(async (req, res) => {
         throw new Error(`O número ${number} não existe nesta rifa`);
     }
 
+    // Toda consulta fica registrada: consultar o dono de vários números antes de
+    // "escolher" o vencedor aparece na auditoria.
+    audit('sorteio_consulta', { user: req.user, req, status: 200, detail: `rifa ${raffle._id} número ${number}` });
+
     const owner = quota.ownerId ? await User.findById(quota.ownerId).select('name email phone sequentialId') : null;
     const reasons = {
         available: 'Este número não foi vendido: ninguém é dono dele.',
         reserved: 'Este número está reservado, mas ainda não foi pago.',
     };
+    const blocker = drawBlocker(raffle);
+    const validPurchase = quota.status === 'sold' && await boughtBeforeClose(quota, raffle);
 
     res.json({
         success: true,
@@ -168,11 +300,100 @@ const previewDraw = asyncHandler(async (req, res) => {
             raffle: { id: raffle._id, title: raffle.title, formattedId: raffle.getFormattedId(), status: raffle.status },
             number,
             quotaStatus: quota.status,
-            owner: owner ? { id: owner._id, name: owner.name, email: owner.email, phone: owner.phone, formattedLeadId: owner.getFormattedLeadId() } : null,
-            canConfirm: raffle.status !== 'completed' && quota.status === 'sold' && Boolean(owner),
-            reason: raffle.status === 'completed' ? 'Esta rifa já foi sorteada.' : (reasons[quota.status] || null),
+            owner: ownerDto(owner),
+            canConfirm: !blocker && quota.status === 'sold' && validPurchase && Boolean(owner),
+            reason: blocker || reasons[quota.status]
+                || (!validPurchase ? 'Este número foi comprado depois do encerramento das vendas e não pode ser o vencedor.' : null),
         },
     });
+});
+
+// @desc    Busca um número: em qual(is) rifa(s) ele está, situação
+//          (disponível/reservado/pago), dono, pedido, trocas e se é o número
+//          SORTEADO. Sem rifa escolhida, procura em todas. Só leitura.
+//          Toda busca fica na auditoria (mostra dados pessoais do cliente).
+// @route   GET /api/admin/number?number=42[&raffleId=...]
+// @access  Private/Admin
+const lookupNumber = asyncHandler(async (req, res) => {
+    // Aceita o que for colado ("Nº 0042", "42 ", "000.042"): só os dígitos contam
+    const digits = String(req.query.number || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    if (!digits || digits.length > 7 || Number(digits) < 1) {
+        res.status(400);
+        throw new Error('Digite o número que quer buscar (ex.: 42)');
+    }
+    const raffleId = typeof req.query.raffleId === 'string' && req.query.raffleId ? req.query.raffleId : null;
+    if (raffleId && !isObjectIdString(raffleId)) {
+        res.status(400);
+        throw new Error('Rifa inválida');
+    }
+
+    // Só rifas em que esse número existe (número ≤ total de cotas)
+    const raffles = await Raffle.find({ ...(raffleId ? { _id: raffleId } : {}), totalQuotas: { $gte: Number(digits) } })
+        .sort({ sequentialId: -1 }).limit(50);
+    if (!raffles.length) {
+        res.status(404);
+        throw new Error(raffleId
+            ? `O número ${digits} não existe nesta rifa`
+            : `Nenhuma rifa tem o número ${digits}`);
+    }
+
+    audit('consulta_numero', { user: req.user, req, status: 200, detail: `número ${digits}${raffleId ? ` rifa ${raffleId}` : ' (todas as rifas)'}` });
+
+    const padded = (r) => digits.padStart(String(r.totalQuotas).length, '0');
+    const quotas = await Quota.find({ $or: raffles.map((r) => ({ raffleId: r._id, number: padded(r) })) });
+    const quotaByRaffle = new Map(quotas.map((q) => [String(q.raffleId), q]));
+
+    const ownerIds = quotas.map((q) => q.ownerId).filter(Boolean);
+    const orderIds = quotas.map((q) => q.orderId).filter(Boolean);
+    const [owners, orders, swaps] = await Promise.all([
+        User.find({ _id: { $in: ownerIds } }).select('name email phone sequentialId'),
+        Order.find({ _id: { $in: orderIds } }).select('status createdAt paidAt expiresAt transactionId amount quantity'),
+        QuotaSwap.find({ $or: raffles.map((r) => ({ raffleId: r._id, $or: [{ numberA: padded(r) }, { numberB: padded(r) }] })) })
+            .sort({ createdAt: -1 }).limit(50)
+            .populate('userA', 'name').populate('userB', 'name'),
+    ]);
+    const ownerById = new Map(owners.map((u) => [String(u._id), u]));
+    const orderById = new Map(orders.map((o) => [String(o._id), o]));
+
+    const results = raffles.map((raffle) => {
+        const number = padded(raffle);
+        const quota = quotaByRaffle.get(String(raffle._id));
+        const owner = quota && quota.ownerId ? ownerById.get(String(quota.ownerId)) : null;
+        const order = quota && quota.orderId ? orderById.get(String(quota.orderId)) : null;
+        return {
+            raffle: {
+                id: raffle._id, title: raffle.title, formattedId: raffle.getFormattedId(),
+                status: raffle.status, isActive: raffle.isActive, winningNumber: raffle.winningNumber, drawnAt: raffle.drawnAt,
+            },
+            number,
+            status: quota ? quota.status : 'missing',
+            isWinner: Boolean(raffle.winningNumber) && raffle.winningNumber === number,
+            owner: ownerDto(owner),
+            order: order
+                ? {
+                    id: order._id, status: order.status, createdAt: order.createdAt, paidAt: order.paidAt,
+                    expiresAt: order.expiresAt, transactionId: order.transactionId, amount: order.amount, quantity: order.quantity,
+                }
+                : null,
+            swaps: swaps
+                .filter((s) => String(s.raffleId) === String(raffle._id))
+                .map((s) => ({
+                    createdAt: s.createdAt,
+                    kind: s.kind || 'admin',
+                    userA: { name: s.userA ? s.userA.name : 'Cliente' },
+                    numberA: s.numberA,
+                    userB: s.kind === 'reserved' ? null : { name: s.userB ? s.userB.name : 'Cliente' },
+                    numberB: s.numberB,
+                    reason: s.reason || '',
+                })),
+        };
+    });
+
+    // Número sorteado primeiro, depois os que têm dono
+    const rank = (r) => (r.isWinner ? 0 : r.owner ? 1 : 2);
+    results.sort((a, b) => rank(a) - rank(b));
+
+    res.json({ success: true, data: { number: digits, results } });
 });
 
 // @desc    Etapa 2 do sorteio: confirma o vencedor e encerra a rifa (irreversível)
@@ -180,10 +401,16 @@ const previewDraw = asyncHandler(async (req, res) => {
 // @access  Private/Admin
 const confirmDraw = asyncHandler(async (req, res) => {
     const { raffle, number } = await loadDrawTarget(req, res, req.body.winningNumber);
+    const reference = typeof req.body.drawReference === 'string' ? req.body.drawReference.trim().replace(/\s+/g, ' ') : '';
 
-    if (raffle.status === 'completed') {
+    const blocker = drawBlocker(raffle);
+    if (blocker) {
         res.status(409);
-        throw new Error('Esta rifa já foi sorteada');
+        throw new Error(blocker);
+    }
+    if (reference.length < 5 || reference.length > 200 || /[<>]/.test(reference)) {
+        res.status(400);
+        throw new Error('Informe a origem do resultado (5 a 200 caracteres), ex.: "Loteria Federal, concurso 5912, 29/11/2026". Ela fica pública para conferência.');
     }
 
     let winner;
@@ -195,16 +422,20 @@ const confirmDraw = asyncHandler(async (req, res) => {
             if (quota.status !== 'sold' || !quota.ownerId) {
                 throw httpError(409, 'Só um número já pago pode ser o vencedor');
             }
+            if (!(await boughtBeforeClose(quota, raffle, session))) {
+                throw httpError(409, 'Este número foi comprado depois do encerramento das vendas e não pode ser o vencedor');
+            }
 
             winner = await User.findById(quota.ownerId).select('name email phone').session(session);
             if (!winner) throw httpError(409, 'O dono deste número não existe mais');
 
+            // Condição inclui "vendas encerradas": se alguém reativou a rifa agora, nada muda
             const result = await Raffle.updateOne(
-                { _id: raffle._id, status: { $ne: 'completed' } },
-                { $set: { status: 'completed', isActive: false, winningNumber: number, winnerId: winner._id, drawnAt: new Date() } },
+                { _id: raffle._id, status: { $nin: ['completed', 'active'] }, isActive: false },
+                { $set: { status: 'completed', isActive: false, winningNumber: number, winnerId: winner._id, drawnAt: new Date(), drawReference: reference } },
                 { session }
             );
-            if (result.modifiedCount !== 1) throw httpError(409, 'Esta rifa já foi sorteada');
+            if (result.modifiedCount !== 1) throw httpError(409, 'A rifa mudou de situação (sorteada ou reativada). Atualize e tente de novo.');
         });
     } catch (error) {
         res.status(error.status || 400);
@@ -247,11 +478,13 @@ const getSwaps = asyncHandler(async (req, res) => {
             id: s._id,
             createdAt: s.createdAt,
             raffle: s.raffleId ? `${s.raffleId.title} (RFL-${String(s.raffleId.sequentialId || 0).padStart(6, '0')})` : 'Rifa excluída',
-            admin: who(s.adminId),
+            kind: s.kind || 'admin',
+            admin: s.kind === 'reserved' ? null : who(s.adminId),
             userA: who(s.userA),
             numberA: s.numberA,
-            userB: who(s.userB),
+            userB: s.kind === 'reserved' ? null : who(s.userB),
             numberB: s.numberB,
+            reason: s.reason || '',
         })),
     });
 });
@@ -423,7 +656,10 @@ const getRaffleBuyers = asyncHandler(async (req, res) => {
     res.json({
         success: true,
         data: {
-            raffle: { id: raffle._id, title: raffle.title, formattedId: raffle.getFormattedId(), totalQuotas: raffle.totalQuotas },
+            raffle: {
+                id: raffle._id, title: raffle.title, formattedId: raffle.getFormattedId(), totalQuotas: raffle.totalQuotas,
+                winningNumber: raffle.winningNumber || null, raffleStatus: Raffle.phaseOf(raffle), drawnAt: raffle.drawnAt || null,
+            },
             totals: { sold, reserved, buyers: buyers.size },
             buyers: [...buyers.values()].sort((a, b) => new Date(b.lastUpdate) - new Date(a.lastUpdate)),
         },
@@ -448,7 +684,7 @@ const getCustomerNumbers = asyncHandler(async (req, res) => {
 
     const quotas = await Quota.find({ ownerId: user._id, status: { $in: ['sold', 'reserved'] } })
         .sort({ number: 1 })
-        .populate('raffleId', 'title sequentialId');
+        .populate('raffleId', 'title sequentialId winningNumber status isActive drawnAt');
 
     const raffles = new Map();
     for (const quota of quotas) {
@@ -461,6 +697,9 @@ const getCustomerNumbers = asyncHandler(async (req, res) => {
                 formattedId: `RFL-${String(quota.raffleId.sequentialId || 0).padStart(6, '0')}`,
                 numbers: [],
                 pendingNumbers: [],
+                winningNumber: quota.raffleId.winningNumber || null,
+                raffleStatus: Raffle.phaseOf(quota.raffleId),
+                drawnAt: quota.raffleId.drawnAt || null,
             });
         }
         const group = raffles.get(key);
@@ -478,7 +717,8 @@ const getCustomerNumbers = asyncHandler(async (req, res) => {
 // @route   GET /api/admin/refunds
 // @access  Private/Admin
 const getRefunds = asyncHandler(async (req, res) => {
-    const orders = await Order.find({ status: 'paid', shortfall: { $gt: 0 } })
+    // Pedidos já estornados pelo gateway saem da lista (o dinheiro já voltou)
+    const orders = await Order.find(PENDING_REFUND_FILTER)
         .sort({ paidAt: -1 })
         .limit(100)
         .populate('userId', 'name email phone')
@@ -494,9 +734,9 @@ const getRefunds = asyncHandler(async (req, res) => {
             raffle: o.raffleId ? `${o.raffleId.title} (RFL-${String(o.raffleId.sequentialId || 0).padStart(6, '0')})` : 'Rifa excluída',
             quantity: o.quantity,
             missing: o.shortfall,
-            refundAmount: Math.round(o.shortfall * o.unitPrice * 100) / 100,
+            refundAmount: refundAmount(o),
         })),
     });
 });
 
-module.exports = { getRefunds, getStats, swapQuota, getSwaps, previewDraw, confirmDraw, createRaffle, getRaffleBuyers, getCustomerNumbers };
+module.exports = { getRefunds, getStats, swapQuota, getSwaps, previewDraw, confirmDraw, lookupNumber, createRaffle, getRaffleBuyers, getCustomerNumbers };
