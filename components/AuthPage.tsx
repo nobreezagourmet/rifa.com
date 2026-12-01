@@ -5,6 +5,7 @@ import { formatPhoneNumber, formatCpf, isValidCpf } from '../utils/formatters';
 import SpinnerIcon from './icons/SpinnerIcon';
 import { apiRequest, ApiError, getErrorMessage } from '../services/api';
 import Turnstile, { TurnstileHandle, TURNSTILE_SITE_KEY } from './Turnstile';
+import RecoverAccount from './RecoverAccount';
 
 interface AuthPageProps {
   initialMode?: AuthMode;
@@ -30,6 +31,8 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
   const [needsCode, setNeedsCode] = useState(false);
   const [code, setCode] = useState('');
   const captchaRef = useRef<TurnstileHandle>(null);
+  // "Esqueci minha senha"
+  const [recovering, setRecovering] = useState(false);
 
   const isLogin = mode === AuthMode.LOGIN;
 
@@ -100,6 +103,20 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
     setNeedsCode(false);
     setCode('');
   };
+
+  if (recovering) {
+    return (
+      <div className="min-h-[80vh] flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white border border-gray-200 rounded-2xl shadow-xl p-6 md:p-8">
+          <RecoverAccount
+            initialEmail={formData.email}
+            onBackToLogin={() => { setRecovering(false); setError(''); }}
+            onAuthSuccess={onAuthSuccess}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-[80vh] flex items-center justify-center p-4">
@@ -172,6 +189,15 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
             onChange={(e) => handleInputChange('password', e.target.value)}
             required
           />
+
+          {isLogin && !needsCode && (
+            <div className="text-right -mt-2">
+              <button type="button" onClick={() => { setRecovering(true); setError(''); }}
+                className="text-sm text-emerald-700 hover:text-emerald-800 font-medium">
+                Esqueci minha senha
+              </button>
+            </div>
+          )}
 
           {isLogin && needsCode && (
             <InputField

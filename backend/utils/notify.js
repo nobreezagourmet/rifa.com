@@ -1,0 +1,128 @@
+// Envio de mensagens ao cliente (por enquanto: código de recuperação de conta).
+//
+// E-mail: SMTP (Gmail com "senha de app", Hostinger, Zoho, Brevo, etc.)
+//   SMTP_HOST, SMTP_PORT (465 = SSL, 587 = STARTTLS), SMTP_USER, SMTP_PASS, SMTP_FROM
+//
+// WhatsApp: WHATSAPP_PROVIDER = zapi | evolution
+//   Z-API:     ZAPI_INSTANCE_ID, ZAPI_TOKEN, ZAPI_CLIENT_TOKEN
+//   Evolution: EVOLUTION_API_URL, EVOLUTION_API_KEY, EVOLUTION_INSTANCE
+//
+// Sem configuração, FORA de produção a mensagem é só escrita no console do
+// backend (para testar no computador). Em produção, o canal fica indisponível.
+const nodemailer = require('nodemailer');
+const { maskEmail } = require('./mask');
+
+const isProduction = () => process.env.NODE_ENV === 'production';
+
+const emailConfigured = () => Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+
+const whatsappProvider = () => {
+    const provider = String(process.env.WHATSAPP_PROVIDER || '').toLowerCase();
+    if (provider === 'zapi' && process.env.ZAPI_INSTANCE_ID && process.env.ZAPI_TOKEN) return 'zapi';
+    if (provider === 'evolution' && process.env.EVOLUTION_API_URL && process.env.EVOLUTION_API_KEY && process.env.EVOLUTION_INSTANCE) return 'evolution';
+    return null;
+};
+
+// Canais que o site pode oferecer agora
+const availableChannels = () => ({
+    email: emailConfigured() || !isProduction(),
+    whatsapp: Boolean(whatsappProvider()) || !isProduction(),
+});
+
+const unavailable = (channel) => Object.assign(new Error(`Envio por ${channel} não configurado`), { status: 503 });
+
+let transporter = null;
+const getTransporter = () => {
+    if (!transporter) {
+        const port = Number(process.env.SMTP_PORT) || 587;
+        transporter = nodemailer.createTransport({
+            host: process.env.SMTP_HOST,
+            port,
+            secure: port === 465,
+            requireTLS: port !== 465,
+            auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+            connectionTimeout: 15000,
+            greetingTimeout: 15000,
+            socketTimeout: 20000,
+        });
+    }
+    return transporter;
+};
+
+const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const sendEmail = async ({ to, subject, text, html }) => {
+    if (!emailConfigured()) {
+        if (isProduction()) throw unavailable('e-mail');
+        console.log(`\n[e-mail SIMULADO para ${maskEmail(to)}] ${subject}\n${text}\n`);
+        return;
+    }
+    await getTransporter().sendMail({
+        from: process.env.SMTP_FROM || process.env.SMTP_USER,
+        to,
+        subject,
+        text,
+        html,
+    });
+};
+
+// Telefone salvo só com dígitos (DDD + número) → formato internacional do Brasil
+const toWhatsappNumber = (phone) => {
+    const digits = String(phone || '').replace(/\D/g, '');
+    return digits.startsWith('55') && digits.length >= 12 ? digits : `55${digits}`;
+};
+
+const sendWhatsapp = async ({ phone, text }) => {
+    const number = toWhatsappNumber(phone);
+    const provider = whatsappProvider();
+    if (!provider) {
+        if (isProduction()) throw unavailable('WhatsApp');
+        console.log(`\n[WhatsApp SIMULADO para ***${number.slice(-4)}]\n${text}\n`);
+        return;
+    }
+
+    let url;
+    let headers;
+    let body;
+    if (provider === 'zapi') {
+        url = `https://api.z-api.io/instances/${encodeURIComponent(process.env.ZAPI_INSTANCE_ID)}/token/${encodeURIComponent(process.env.ZAPI_TOKEN)}/send-text`;
+        headers = { 'Content-Type': 'application/json', ...(process.env.ZAPI_CLIENT_TOKEN ? { 'Client-Token': process.env.ZAPI_CLIENT_TOKEN } : {}) };
+        body = { phone: number, message: text };
+    } else {
+        url = `${process.env.EVOLUTION_API_URL.replace(/\/+$/, '')}/message/sendText/${encodeURIComponent(process.env.EVOLUTION_INSTANCE)}`;
+        headers = { 'Content-Type': 'application/json', apikey: process.env.EVOLUTION_API_KEY };
+        body = { number, text };
+    }
+
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+    if (!response.ok) {
+        const detail = (await response.text().catch(() => '')).slice(0, 200);
+        throw new Error(`WhatsApp (${provider}) respondeu ${response.status}: ${detail}`);
+    }
+};
+
+const siteName = () => process.env.SITE_NAME || 'RaffleHub';
+
+// Código de recuperação de conta, pelo canal escolhido
+const sendRecoveryCode = async ({ channel, user, code, minutes }) => {
+    const intro = `Seu código para recuperar a conta no ${siteName()} é: ${code}`;
+    const warn = `Ele vale por ${minutes} minutos. Se não foi você que pediu, ignore esta mensagem: sua senha continua a mesma. Nunca passe este código para ninguém.`;
+
+    if (channel === 'whatsapp') {
+        await sendWhatsapp({ phone: user.phone, text: `*${siteName()}*\n\n${intro}\n\n${warn}` });
+        return;
+    }
+    await sendEmail({
+        to: user.email,
+        subject: `${code} é o seu código de recuperação — ${siteName()}`,
+        text: `Olá, ${user.name}.\n\n${intro}\n\n${warn}`,
+        html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#111827">
+  <p>Olá, ${escapeHtml(user.name)}.</p>
+  <p>Seu código para recuperar a conta no <b>${escapeHtml(siteName())}</b> é:</p>
+  <p style="font-size:32px;font-weight:bold;letter-spacing:6px;background:#ecfdf5;color:#065f46;text-align:center;padding:16px;border-radius:12px">${code}</p>
+  <p style="color:#6b7280;font-size:14px">${escapeHtml(warn)}</p>
+</div>`,
+    });
+};
+
+module.exports = { availableChannels, sendRecoveryCode, emailConfigured, whatsappProvider };

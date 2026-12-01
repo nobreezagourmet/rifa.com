@@ -94,6 +94,29 @@ Como funciona:
 - O PIX da AlphaHub vale **30 minutos**. Use `RESERVATION_MINUTES=30` para a reserva durar o mesmo
   tempo (menos pagamentos atrasados indo para a lista de reembolso).
 
+## 4.2. Recuperação de conta (e-mail e WhatsApp)
+
+No login, "Esqueci minha senha" deixa o cliente escolher onde receber um código de 6 dígitos:
+no **e-mail** ou no **WhatsApp** (telefone) do cadastro. O código vale 15 minutos, aceita 5
+tentativas e só pode ser usado uma vez. Trocar a senha derruba as sessões antigas.
+Contas de **admin** não recuperam pelo site: use `npm run create-admin -- <email>`.
+
+- **E-mail (SMTP)**: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`.
+  Com Gmail: `smtp.gmail.com`, porta `465`, e uma **senha de app** (Conta Google → Segurança →
+  Verificação em duas etapas → Senhas de app). Para volume maior, use um serviço como Brevo ou
+  Zoho com o domínio do site (os e-mails caem menos no spam).
+- **WhatsApp**: `WHATSAPP_PROVIDER=zapi` com `ZAPI_INSTANCE_ID`, `ZAPI_TOKEN` e `ZAPI_CLIENT_TOKEN`,
+  ou `WHATSAPP_PROVIDER=evolution` com `EVOLUTION_API_URL`, `EVOLUTION_API_KEY` e `EVOLUTION_INSTANCE`.
+- Canal sem configuração aparece como "Indisponível" no site. Fora de produção, o código é só
+  escrito no console do backend (para testar no computador).
+- `SITE_NAME` = nome do site nas mensagens (padrão `RaffleHub`).
+
+## 4.3. Rifa principal e ordem no site
+
+No painel, em **Rifas**: **Tornar principal** coloca a rifa em destaque no topo do site (só uma por
+vez; tirar o destaque devolve à lista). As setas **↑ ↓** definem a ordem das outras (2ª, 3ª...).
+Sem principal escolhida, a rifa mais nova aparece no topo. Ao sortear, a rifa deixa de ser a principal.
+
 ## 4.5. Sorteio (procedimento obrigatório)
 
 1. **Antes** de o resultado (ex.: Loteria Federal) ser divulgado, clique em **Desativar** na rifa.

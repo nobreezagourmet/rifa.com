@@ -8,11 +8,15 @@ const {
     deleteRaffle,
     getAllRafflesAdmin,
     getResults,
+    setFeaturedRaffle,
+    moveRaffle,
 } = require('../controllers/raffleController');
 
 // Rotas administrativas (declaradas antes de "/:id")
 router.get('/admin/all', protect, admin, getAllRafflesAdmin);
 router.patch('/:id/toggle', protect, admin, toggleRaffleStatus);
+router.patch('/:id/featured', protect, admin, setFeaturedRaffle);
+router.patch('/:id/move', protect, admin, moveRaffle);
 router.delete('/:id', protect, admin, deleteRaffle);
 
 // Rotas públicas ("/results" antes de "/:id")

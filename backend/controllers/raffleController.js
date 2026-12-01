@@ -7,6 +7,11 @@ const Order = require('../models/Order');
 const { deleteImage } = require('../middleware/uploadMiddleware');
 const { toPublicUrl } = require('../utils/publicUrl');
 const { maxPerOrder } = require('../services/orderLimits');
+const { audit } = require('../utils/audit');
+
+// Ordem das rifas no site e no painel: a principal primeiro, depois a ordem
+// definida no painel, e por último as mais novas.
+const DISPLAY_SORT = { featured: -1, displayOrder: 1, sequentialId: -1 };
 
 const DEFAULT_PACKAGES = [10, 50, 100, 500];
 
@@ -92,6 +97,8 @@ const formatRaffle = (raffle, req, { includePrivate = false, counts, winner } = 
         drawnAt: raffle.drawnAt || null,
         drawReference: raffle.drawReference || null,
         salesClosedAt: raffle.salesClosedAt || null,
+        featured: Boolean(raffle.featured),
+        displayOrder: raffle.displayOrder || 0,
     };
 
     if (includePrivate) {
@@ -117,7 +124,7 @@ const ensureValidId = (req, res) => {
 // @access  Public
 const getRaffles = asyncHandler(async (req, res) => {
     const raffles = await Raffle.find({ isActive: true, status: 'active' })
-        .sort({ sequentialId: -1 })
+        .sort(DISPLAY_SORT)
         .limit(50);
 
     const data = await formatRaffles(raffles, req);
@@ -227,9 +234,70 @@ const deleteRaffle = asyncHandler(async (req, res) => {
 // @route   GET /api/raffles/admin/all
 // @access  Private/Admin
 const getAllRafflesAdmin = asyncHandler(async (req, res) => {
-    const raffles = await Raffle.find({}).sort({ sequentialId: -1 });
+    const raffles = await Raffle.find({}).sort(DISPLAY_SORT);
     const data = await formatRaffles(raffles, req, { includePrivate: true });
     res.json({ success: true, count: data.length, data });
+});
+
+// @desc    Define (ou tira) a rifa principal: a que aparece em destaque no topo do site
+// @route   PATCH /api/raffles/:id/featured
+// @access  Admin
+const setFeaturedRaffle = asyncHandler(async (req, res) => {
+    ensureValidId(req, res);
+    const raffle = await Raffle.findById(req.params.id);
+    if (!raffle) {
+        res.status(404);
+        throw new Error('Rifa não encontrada');
+    }
+    if (raffle.featured) {
+        raffle.featured = false;
+        await raffle.save();
+        audit('rifa_principal_removida', { user: req.user, req, status: 200, detail: `${raffle.getFormattedId()} ${raffle.title}` });
+        return res.json({ success: true, message: 'A rifa deixou de ser a principal' });
+    }
+    if (raffle.status === 'completed') {
+        res.status(409);
+        throw new Error('Uma rifa já sorteada não pode ser a principal');
+    }
+    // Só uma principal por vez
+    await Raffle.updateMany({ featured: true, _id: { $ne: raffle._id } }, { $set: { featured: false } });
+    raffle.featured = true;
+    await raffle.save();
+    audit('rifa_principal_definida', { user: req.user, req, status: 200, detail: `${raffle.getFormattedId()} ${raffle.title}` });
+    res.json({
+        success: true,
+        message: raffle.isActive
+            ? 'Esta agora é a rifa principal do site'
+            : 'Esta é a rifa principal, mas só aparece no site quando for ativada',
+    });
+});
+
+// @desc    Sobe ou desce uma rifa na ordem do site (troca de lugar com a vizinha)
+// @route   PATCH /api/raffles/:id/move   body: { direction: 'up' | 'down' }
+// @access  Admin
+const moveRaffle = asyncHandler(async (req, res) => {
+    ensureValidId(req, res);
+    const direction = req.body && req.body.direction;
+    if (direction !== 'up' && direction !== 'down') {
+        res.status(400);
+        throw new Error('Direção inválida');
+    }
+
+    // A principal fica sempre no topo; as sorteadas não entram na ordem do site
+    const list = await Raffle.find({ featured: { $ne: true }, status: { $ne: 'completed' } }).sort(DISPLAY_SORT).select('_id');
+    const index = list.findIndex((r) => String(r._id) === String(req.params.id));
+    if (index === -1) {
+        res.status(409);
+        throw new Error('Esta rifa não entra na ordem (é a principal ou já foi sorteada)');
+    }
+    const target = direction === 'up' ? index - 1 : index + 1;
+    if (target < 0 || target >= list.length) {
+        return res.json({ success: true, message: direction === 'up' ? 'Já é a primeira' : 'Já é a última' });
+    }
+    [list[index], list[target]] = [list[target], list[index]];
+    // Regrava a ordem inteira (1, 2, 3...): sem empates entre rifas antigas
+    await Raffle.bulkWrite(list.map((r, i) => ({ updateOne: { filter: { _id: r._id }, update: { $set: { displayOrder: i + 1 } } } })));
+    res.json({ success: true, message: 'Ordem atualizada' });
 });
 
 // @desc    Resultados públicos: rifas sorteadas e seus ganhadores (nome abreviado)
@@ -266,4 +334,6 @@ module.exports = {
     toggleRaffleStatus,
     deleteRaffle,
     getAllRafflesAdmin,
+    setFeaturedRaffle,
+    moveRaffle,
 };

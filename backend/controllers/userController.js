@@ -9,6 +9,8 @@ const { audit } = require('../utils/audit');
 const { verifyCaptcha } = require('../utils/captcha');
 const { normalizeCpf, isValidCpf } = require('../utils/cpf');
 const { maskEmail } = require('../utils/mask');
+const notify = require('../utils/notify');
+const crypto = require('crypto');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // passwordMax (128) vale só no LOGIN: contas antigas podem ter senha longa (o bcrypt
@@ -368,6 +370,132 @@ const changeMyPassword = asyncHandler(async (req, res) => {
     res.json({ success: true, message: 'Senha alterada. Os outros aparelhos foram desconectados.', data: userPayload(user) });
 });
 
+// ---------- Recuperação de conta ("Esqueci minha senha") ----------
+// O cliente informa o e-mail e escolhe onde receber um código de 6 dígitos:
+// no e-mail ou no WhatsApp (telefone) do cadastro. Com o código, cria uma
+// senha nova. A resposta do pedido é sempre a mesma, exista a conta ou não.
+const RESET_MINUTES = 15;
+const RESET_MAX_ATTEMPTS = 5;
+const RESET_RESEND_SECONDS = 60;
+const RECOVERY_SENT = 'Se existir uma conta com esse e-mail, enviamos um código de 6 dígitos para o canal escolhido. Ele vale por 15 minutos.';
+const RESET_INVALID = 'Código inválido ou expirado. Peça um novo código.';
+
+// HMAC com o segredo do servidor: o código não pode ser descoberto pelo banco
+const hashResetCode = (userId, code) => crypto.createHmac('sha256', process.env.JWT_SECRET).update(`${userId}:${code}`).digest('hex');
+
+// @desc    Canais disponíveis para receber o código
+// @route   GET /api/auth/recovery/options
+// @access  Public
+const getRecoveryOptions = asyncHandler(async (req, res) => {
+    res.json({ success: true, data: notify.availableChannels() });
+});
+
+// @desc    Envia o código de recuperação
+// @route   POST /api/auth/recovery/request
+// @access  Public (CAPTCHA + limite por IP e por e-mail)
+const requestRecovery = asyncHandler(async (req, res) => {
+    const email = normalizeEmail(req.body.email);
+    const channel = req.body.channel === 'whatsapp' ? 'whatsapp' : req.body.channel === 'email' ? 'email' : null;
+
+    if (!email || email.length > LIMITS.email || !EMAIL_REGEX.test(email)) {
+        res.status(400);
+        throw new Error('Informe o e-mail da sua conta');
+    }
+    if (!channel) {
+        res.status(400);
+        throw new Error('Escolha onde quer receber o código: e-mail ou WhatsApp');
+    }
+    if (!notify.availableChannels()[channel]) {
+        res.status(503);
+        throw new Error(`O envio por ${channel === 'email' ? 'e-mail' : 'WhatsApp'} não está disponível no momento. Escolha a outra opção.`);
+    }
+    if (!(await verifyCaptcha(req.body.captchaToken, req.ip, 'recovery'))) {
+        res.status(400);
+        throw new Error('Confirme que você não é um robô e tente novamente.');
+    }
+
+    const user = await User.findOne({ email }).select('+resetCodeSentAt');
+    // Admin não recupera pelo site (a senha dele se redefine com npm run create-admin,
+    // e assim e-mail/WhatsApp não servem de atalho para passar pelo 2FA).
+    const eligible = user && !user.isAdmin && user.status !== 'suspended'
+        && !(user.resetCodeSentAt && Date.now() - user.resetCodeSentAt.getTime() < RESET_RESEND_SECONDS * 1000);
+
+    if (eligible) {
+        const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+        await User.updateOne({ _id: user._id }, {
+            $set: {
+                resetCodeHash: hashResetCode(user._id, code),
+                resetCodeExpires: new Date(Date.now() + RESET_MINUTES * 60 * 1000),
+                resetCodeAttempts: 0,
+                resetCodeSentAt: new Date(),
+            },
+        });
+        // Enviado sem esperar: o tempo de resposta não revela se a conta existe
+        notify.sendRecoveryCode({ channel, user, code, minutes: RESET_MINUTES })
+            .then(() => console.log(`[recuperação] código enviado por ${channel} para ${maskEmail(user.email)}`))
+            .catch((error) => console.error(`[recuperação] falha ao enviar por ${channel} para ${maskEmail(user.email)}: ${error.message}`));
+    } else if (user && user.isAdmin) {
+        console.warn(`[recuperação] pedido para conta de admin ${maskEmail(email)} ignorado (use npm run create-admin)`);
+    }
+
+    res.json({ success: true, message: RECOVERY_SENT });
+});
+
+// @desc    Confere o código e define a senha nova (já entra na conta)
+// @route   POST /api/auth/recovery/reset
+// @access  Public (limite por IP e por e-mail)
+const resetPasswordWithCode = asyncHandler(async (req, res) => {
+    const email = normalizeEmail(req.body.email);
+    const code = typeof req.body.code === 'string' ? req.body.code.replace(/\D/g, '') : '';
+    const { newPassword } = req.body;
+
+    if (!email || code.length !== 6) {
+        res.status(400);
+        throw new Error('Informe o e-mail e o código de 6 dígitos');
+    }
+
+    const user = await User.findOne({ email }).select('+password +resetCodeHash +resetCodeExpires +resetCodeAttempts');
+    if (!user || user.isAdmin || !user.resetCodeHash || !user.resetCodeExpires || user.resetCodeExpires < new Date()
+        || user.resetCodeAttempts >= RESET_MAX_ATTEMPTS) {
+        res.status(400);
+        throw new Error(RESET_INVALID);
+    }
+
+    const expected = Buffer.from(user.resetCodeHash);
+    const received = Buffer.from(hashResetCode(user._id, code));
+    if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
+        // Conta a tentativa de forma atômica; na 5ª o código deixa de valer
+        const updated = await User.findOneAndUpdate(
+            { _id: user._id },
+            { $inc: { resetCodeAttempts: 1 } },
+            { new: true }
+        ).select('+resetCodeAttempts');
+        const left = RESET_MAX_ATTEMPTS - (updated ? updated.resetCodeAttempts : RESET_MAX_ATTEMPTS);
+        res.status(400);
+        throw new Error(left > 0 ? `Código incorreto. Você ainda tem ${left} tentativa(s).` : RESET_INVALID);
+    }
+
+    if (typeof newPassword !== 'string') {
+        res.status(400);
+        throw new Error('Informe a nova senha');
+    }
+    const weak = checkPassword(newPassword, { min: LIMITS.passwordMin, email: user.email, name: user.name });
+    if (weak) {
+        res.status(400);
+        throw new Error(weak);
+    }
+
+    user.password = newPassword; // hash + passwordChangedAt (derruba as sessões antigas)
+    user.resetCodeHash = null;
+    user.resetCodeExpires = null;
+    user.resetCodeAttempts = 0;
+    await user.save();
+    await accountLock.success(user.email);
+    audit('senha_recuperada', { user, req, status: 200, detail: 'código de recuperação' });
+
+    res.json({ success: true, message: 'Senha alterada! Você já está conectado.', data: userPayload(user) });
+});
+
 // @desc    Sair: invalida TODOS os tokens deste usuário (em todos os aparelhos)
 // @route   POST /api/auth/logout
 // @access  Private
@@ -378,4 +506,7 @@ const logoutUser = asyncHandler(async (req, res) => {
     res.json({ success: true, message: 'Sessão encerrada em todos os aparelhos' });
 });
 
-module.exports = { authUser, registerUser, logoutUser, getMyProfile, updateMyProfile, changeMyPassword };
+module.exports = {
+    authUser, registerUser, logoutUser, getMyProfile, updateMyProfile, changeMyPassword,
+    getRecoveryOptions, requestRecovery, resetPasswordWithCode,
+};

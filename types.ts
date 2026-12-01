@@ -17,6 +17,8 @@ export interface Raffle {
   quickSelectPackages: number[];
   // Máximo de cotas num único pedido (definido pelo servidor)
   maxPerOrder?: number;
+  // Rifa principal (destaque no topo do site), escolhida no painel
+  featured?: boolean;
   status: string;
   isActive?: boolean;
 

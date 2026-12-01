@@ -204,6 +204,10 @@ const limits = {
     supportCreate: rateLimit({ name: 'atendimento', windowMs: 60 * MIN, max: 6, message: 'Muitas mensagens enviadas a partir desta conexão.' }),
     supportLookup: rateLimit({ name: 'atendimento-consulta', windowMs: 15 * MIN, max: 30, message: 'Muitas consultas de atendimento.' }),
     // Troca de número reservado pelo cliente (contra varredura de números livres)
+    // Recuperação de conta: pedidos de código (por IP e por e-mail) e tentativas
+    recoveryPerIp: rateLimit({ name: 'recuperacao-ip', windowMs: 60 * MIN, max: 10, message: 'Muitos pedidos de recuperação a partir desta conexão.' }),
+    recoveryPerAccount: rateLimit({ name: 'recuperacao-conta', windowMs: 60 * MIN, max: 5, key: emailKey, message: 'Muitos pedidos de recuperação para este e-mail.' }),
+    recoveryReset: rateLimit({ name: 'recuperacao-codigo', windowMs: 15 * MIN, max: 20, message: 'Muitas tentativas de código.' }),
     // Área do cliente: alterar dados e senha
     account: rateLimit({ name: 'minha-conta', windowMs: 15 * MIN, max: 20, message: 'Muitas alterações de conta em pouco tempo.' }),
     swap: rateLimit({ name: 'troca', windowMs: 10 * MIN, max: 30, message: 'Muitas tentativas de troca de número.' }),

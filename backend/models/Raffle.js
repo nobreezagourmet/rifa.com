@@ -51,6 +51,17 @@ const raffleSchema = mongoose.Schema({
             return this.totalQuotas;
         }
     },
+    // Rifa principal: aparece em destaque no topo do site (só uma por vez)
+    featured: {
+        type: Boolean,
+        default: false,
+        index: true,
+    },
+    // Ordem das demais rifas no site (menor primeiro), definida no painel
+    displayOrder: {
+        type: Number,
+        default: 0,
+    },
     isActive: {
         type: Boolean,
         required: true,

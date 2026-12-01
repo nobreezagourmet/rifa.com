@@ -7,6 +7,7 @@ import ResultsPage from './components/ResultsPage';
 import RulesPage from './components/RulesPage';
 import ContactPage from './components/ContactPage';
 import AccountPage from './components/AccountPage';
+import BottomNav from './components/BottomNav';
 import Header from './components/Header';
 import RaffleList from './components/RaffleList';
 import Footer from './components/Footer';
@@ -237,7 +238,8 @@ const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-white px-4 pb-4 flex flex-col items-center">
+    // pb-24: espaço para a barra fixa do rodapé não cobrir o fim da página
+    <div className="min-h-screen bg-white px-4 pb-24 flex flex-col items-center">
       <Header
         user={currentUser}
         logoUrl={settings.logoUrl}
@@ -251,6 +253,17 @@ const App: React.FC = () => {
       <main className="w-full max-w-4xl mx-auto">
         {renderContent()}
       </main>
+      <BottomNav
+        current={currentView}
+        onNavigate={(view) => {
+          if (view === AppView.RAFFLE) {
+            // "Início": volta para a lista de rifas, no topo
+            setSelectedRaffle(null);
+            window.scrollTo({ top: 0 });
+          }
+          handleNavigate(view);
+        }}
+      />
     </div>
   );
 };

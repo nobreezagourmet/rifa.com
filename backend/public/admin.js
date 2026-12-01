@@ -647,11 +647,31 @@ function renderRaffles(raffles) {
         return;
     }
 
+    // Posição no site: a principal no topo, depois as outras na ordem (sorteadas ficam fora)
+    const ordered = raffles.filter((r) => !r.featured && r.status !== 'completed');
     const cards = raffles.map((r) => {
         const id = escapeHtml(r.id);
         const pct = r.totalQuotas > 0 ? Math.round((r.soldQuotas / r.totalQuotas) * 100) : 0;
+        const pos = ordered.findIndex((o) => o.id === r.id);
         return `
-            <div class="bg-white border border-gray-200 rounded-xl p-6 shadow-sm">
+            <div class="bg-white border ${r.featured ? 'border-amber-400 ring-2 ring-amber-200' : 'border-gray-200'} rounded-xl p-6 shadow-sm">
+                ${r.status !== 'completed' ? `
+                <div class="flex items-center justify-between gap-2 mb-3 pb-3 border-b border-gray-100">
+                    ${r.featured
+                        ? '<span class="text-amber-700 text-xs font-bold"><i class="fas fa-star mr-1"></i>RIFA PRINCIPAL (destaque no topo do site)</span>'
+                        : `<span class="text-gray-500 text-xs font-semibold">Posição no site: ${pos + 2}ª</span>`}
+                    <div class="flex items-center gap-1">
+                        ${!r.featured ? `
+                        <button type="button" data-action="move-up" data-id="${id}" title="Subir na lista" ${pos === 0 ? 'disabled' : ''}
+                            class="w-8 h-8 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed"><i class="fas fa-arrow-up"></i></button>
+                        <button type="button" data-action="move-down" data-id="${id}" title="Descer na lista" ${pos === ordered.length - 1 ? 'disabled' : ''}
+                            class="w-8 h-8 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed"><i class="fas fa-arrow-down"></i></button>` : ''}
+                        <button type="button" data-action="featured" data-id="${id}"
+                            class="${r.featured ? 'bg-amber-100 text-amber-800 hover:bg-amber-200' : 'bg-amber-500 text-white hover:bg-amber-600'} text-xs font-semibold px-3 h-8 rounded-lg whitespace-nowrap">
+                            <i class="fas fa-star mr-1"></i>${r.featured ? 'Tirar destaque' : 'Tornar principal'}
+                        </button>
+                    </div>
+                </div>` : ''}
                 <div class="flex justify-between items-start gap-3 mb-4">
                     <div class="min-w-0">
                         <h3 class="text-gray-900 font-bold text-lg mb-1 break-words">${escapeHtml(r.title)}</h3>
@@ -722,7 +742,35 @@ $('rafflesList').addEventListener('click', (e) => {
     if (action === 'delete') deleteRaffle(id, btn);
     if (action === 'buyers') loadBuyers(id);
     if (action === 'draw') openDraw(id);
+    if (action === 'featured') setFeatured(id, btn);
+    if (action === 'move-up' || action === 'move-down') moveRaffle(id, action === 'move-up' ? 'up' : 'down', btn);
 });
+
+async function setFeatured(id, btn) {
+    const raffle = rafflesById.get(id);
+    if (!raffle) return;
+    if (!raffle.featured && !confirm(`Tornar "${raffle.title}" a rifa principal?\n\nEla aparece em destaque no topo do site. A principal atual (se houver) volta para a lista.`)) return;
+    btn.disabled = true;
+    try {
+        const data = await api(`/api/raffles/${encodeURIComponent(id)}/featured`, { method: 'PATCH' });
+        notify(data.message, 'success');
+        loadAllRaffles();
+    } catch (error) {
+        notify(`Erro: ${error.message}`, 'error');
+        btn.disabled = false;
+    }
+}
+
+async function moveRaffle(id, direction, btn) {
+    btn.disabled = true;
+    try {
+        await api(`/api/raffles/${encodeURIComponent(id)}/move`, { method: 'PATCH', body: { direction } });
+        loadAllRaffles();
+    } catch (error) {
+        notify(`Erro: ${error.message}`, 'error');
+        btn.disabled = false;
+    }
+}
 
 // ---------- Buscar número ----------
 // Aceita qualquer colagem: "42", "0042", "Nº 42", "000.042 " → só os dígitos contam

@@ -113,6 +113,28 @@ const userSchema = mongoose.Schema({
         type: Date,
         default: null
     },
+    // Recuperação de conta ("Esqueci minha senha"): só o HASH do código fica
+    // salvo, com validade e contador de tentativas erradas.
+    resetCodeHash: {
+        type: String,
+        default: null,
+        select: false
+    },
+    resetCodeExpires: {
+        type: Date,
+        default: null,
+        select: false
+    },
+    resetCodeAttempts: {
+        type: Number,
+        default: 0,
+        select: false
+    },
+    resetCodeSentAt: {
+        type: Date,
+        default: null,
+        select: false
+    },
     // Verificação em duas etapas (admins). O segredo fica criptografado e nunca
     // sai do banco em consultas comuns (select: false).
     totpEnabled: {

@@ -432,7 +432,7 @@ const confirmDraw = asyncHandler(async (req, res) => {
             // Condição inclui "vendas encerradas": se alguém reativou a rifa agora, nada muda
             const result = await Raffle.updateOne(
                 { _id: raffle._id, status: { $nin: ['completed', 'active'] }, isActive: false },
-                { $set: { status: 'completed', isActive: false, winningNumber: number, winnerId: winner._id, drawnAt: new Date(), drawReference: reference } },
+                { $set: { status: 'completed', isActive: false, featured: false, winningNumber: number, winnerId: winner._id, drawnAt: new Date(), drawReference: reference } },
                 { session }
             );
             if (result.modifiedCount !== 1) throw httpError(409, 'A rifa mudou de situação (sorteada ou reativada). Atualize e tente de novo.');

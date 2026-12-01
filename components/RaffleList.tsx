@@ -33,7 +33,14 @@ const RaffleImage: React.FC<{ raffle: Raffle }> = ({ raffle }) => {
   );
 };
 
-const RaffleCard: React.FC<{ raffle: Raffle; onSelect?: (raffle: Raffle, quantity?: number) => void }> = ({ raffle, onSelect }) => {
+interface RaffleCardProps {
+  raffle: Raffle;
+  onSelect?: (raffle: Raffle, quantity?: number) => void;
+  // Rifa principal: card maior, em destaque no topo
+  highlight?: boolean;
+}
+
+const RaffleCard: React.FC<RaffleCardProps> = ({ raffle, onSelect, highlight = false }) => {
   const soldOut = raffle.availableQuotas <= 0;
   const combos = (raffle.quickSelectPackages || [])
     .filter((p) => p <= raffle.availableQuotas && (!raffle.maxPerOrder || p <= raffle.maxPerOrder))
@@ -41,21 +48,32 @@ const RaffleCard: React.FC<{ raffle: Raffle; onSelect?: (raffle: Raffle, quantit
   const popular = combos.length > 1 ? combos[Math.floor(combos.length / 2)] : undefined;
 
   return (
-    <article className="flex flex-col bg-white rounded-2xl overflow-hidden border border-gray-200 shadow-sm hover:shadow-lg transition-shadow duration-300">
+    <article
+      className={`flex flex-col bg-white rounded-2xl overflow-hidden border shadow-sm hover:shadow-lg transition-shadow duration-300 ${
+        highlight ? 'border-amber-300 ring-2 ring-amber-200 md:flex-row' : 'border-gray-200'
+      }`}
+    >
       <button
         type="button"
         onClick={() => onSelect?.(raffle)}
         aria-label={`Ver rifa ${raffle.title}`}
-        className="relative h-48 w-full shrink-0 bg-gradient-to-br from-emerald-500 to-blue-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300"
+        className={`relative w-full shrink-0 bg-gradient-to-br from-emerald-500 to-blue-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300 ${
+          highlight ? 'h-60 md:h-auto md:min-h-[360px] md:w-1/2' : 'h-48'
+        }`}
       >
         <RaffleImage raffle={raffle} />
+        {highlight && (
+          <span className="absolute top-3 left-3 px-3 py-1 rounded-full text-xs font-extrabold bg-amber-400 text-gray-900 shadow">
+            <i className="fa-solid fa-star mr-1"></i>RIFA PRINCIPAL
+          </span>
+        )}
         <span className={`absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold text-white shadow ${soldOut ? 'bg-gray-500' : 'bg-emerald-500'}`}>
           {RaffleService.getRaffleStatus(raffle)}
         </span>
       </button>
 
-      <div className="p-5 w-full flex flex-col flex-1">
-        <h3 className="text-lg font-extrabold text-gray-900 leading-snug mb-1 line-clamp-2">{raffle.title}</h3>
+      <div className={`p-5 w-full flex flex-col flex-1 ${highlight ? 'md:p-6' : ''}`}>
+        <h3 className={`font-extrabold text-gray-900 leading-snug mb-1 line-clamp-2 ${highlight ? 'text-2xl' : 'text-lg'}`}>{raffle.title}</h3>
         {raffle.description && <p className="text-gray-500 text-sm mb-3 line-clamp-2">{raffle.description}</p>}
 
         <div className="mb-3">
@@ -281,10 +299,19 @@ const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect, onLoaded }) => 
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {raffles.map((raffle) => (
-            <RaffleCard key={raffle.id} raffle={raffle} onSelect={onRaffleSelect} />
-          ))}
+        <div className="space-y-8">
+          {/* A lista já vem na ordem do painel: a principal primeiro, depois a 2ª, a 3ª... */}
+          <RaffleCard raffle={raffles[0]} onSelect={onRaffleSelect} highlight />
+          {raffles.length > 1 && (
+            <section>
+              <h2 className="text-lg font-extrabold text-gray-900 mb-3">Outras rifas</h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {raffles.slice(1).map((raffle) => (
+                  <RaffleCard key={raffle.id} raffle={raffle} onSelect={onRaffleSelect} />
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       ))}
 
