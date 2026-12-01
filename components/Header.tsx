@@ -9,11 +9,12 @@ interface HeaderProps {
   onLogin: () => void;
   onRegister: () => void;
   onMyNumbers: () => void;
+  onAccount: () => void;
   onLogout: () => void;
 }
 
 // Cabeçalho do site do cliente. A área administrativa fica só no painel do backend.
-const Header: React.FC<HeaderProps> = ({ user, logoUrl, onHome, onLogin, onRegister, onMyNumbers, onLogout }) => {
+const Header: React.FC<HeaderProps> = ({ user, logoUrl, onHome, onLogin, onRegister, onMyNumbers, onAccount, onLogout }) => {
   return (
     <header className="w-full max-w-4xl mx-auto mb-6 py-3 border-b border-gray-200">
       <div className="flex items-center justify-between gap-3">
@@ -45,6 +46,15 @@ const Header: React.FC<HeaderProps> = ({ user, logoUrl, onHome, onLogin, onRegis
             >
               <i className="fa-solid fa-ticket"></i>
               <span>Meus números</span>
+            </button>
+            <button
+              type="button"
+              onClick={onAccount}
+              className="flex items-center gap-2 border border-gray-200 text-gray-700 hover:bg-gray-50 font-semibold text-sm py-2 px-3 rounded-lg transition-colors"
+              aria-label="Minha conta"
+            >
+              <i className="fa-regular fa-user"></i>
+              <span className="hidden sm:inline">Minha conta</span>
             </button>
             <button
               type="button"

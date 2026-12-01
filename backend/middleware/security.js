@@ -204,6 +204,8 @@ const limits = {
     supportCreate: rateLimit({ name: 'atendimento', windowMs: 60 * MIN, max: 6, message: 'Muitas mensagens enviadas a partir desta conexão.' }),
     supportLookup: rateLimit({ name: 'atendimento-consulta', windowMs: 15 * MIN, max: 30, message: 'Muitas consultas de atendimento.' }),
     // Troca de número reservado pelo cliente (contra varredura de números livres)
+    // Área do cliente: alterar dados e senha
+    account: rateLimit({ name: 'minha-conta', windowMs: 15 * MIN, max: 20, message: 'Muitas alterações de conta em pouco tempo.' }),
     swap: rateLimit({ name: 'troca', windowMs: 10 * MIN, max: 30, message: 'Muitas tentativas de troca de número.' }),
     // Ativar/desativar 2FA (exige senha): impede adivinhar a senha por aqui
     twoFactor: rateLimit({ name: '2fa', windowMs: 15 * MIN, max: 10, message: 'Muitas tentativas na verificação em duas etapas.' }),

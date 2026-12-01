@@ -37,6 +37,7 @@ export enum AppView {
   RESULTS,
   RULES,
   CONTACT,
+  ACCOUNT,
 }
 
 export enum AuthMode {
@@ -49,6 +50,15 @@ export interface User {
   name: string;
   email: string;
   isAdmin?: boolean;
+}
+
+// Dados da área do cliente (GET/PUT /api/auth/me). O CPF vem mascarado.
+export interface UserProfile {
+  name: string;
+  email: string;
+  phone: string;
+  cpf: string | null;
+  hasCpf: boolean;
 }
 
 // Resposta da sessão (login/cadastro)

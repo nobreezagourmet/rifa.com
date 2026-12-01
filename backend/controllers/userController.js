@@ -8,6 +8,7 @@ const totp = require('../utils/totp');
 const { audit } = require('../utils/audit');
 const { verifyCaptcha } = require('../utils/captcha');
 const { normalizeCpf, isValidCpf } = require('../utils/cpf');
+const { maskEmail } = require('../utils/mask');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // passwordMax (128) vale só no LOGIN: contas antigas podem ter senha longa (o bcrypt
@@ -210,6 +211,163 @@ const registerUser = asyncHandler(async (req, res) => {
     });
 });
 
+// ---------- Área do cliente ("Minha conta") ----------
+
+// O CPF completo nunca volta para o navegador: só o meio, para conferência
+const maskCpf = (cpf) => (cpf ? `***.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-**` : null);
+
+const profilePayload = (user) => ({
+    name: user.name,
+    email: user.email,
+    phone: user.phone,
+    cpf: maskCpf(user.cpf),
+    hasCpf: Boolean(user.cpf),
+});
+
+// Confere a senha atual em ações sensíveis, com o mesmo bloqueio por
+// excesso de erros do login (não dá para descobrir a senha por aqui).
+const confirmCurrentPassword = async (user, password, res) => {
+    const locked = await accountLock.remaining(user.email);
+    if (locked) {
+        res.setHeader('Retry-After', String(locked));
+        res.status(429);
+        throw new Error(lockedMessage(locked));
+    }
+    if (typeof password !== 'string' || !password) {
+        res.status(400);
+        throw new Error('Digite sua senha atual para confirmar a alteração');
+    }
+    if (password.length > LIMITS.passwordMax || !(await user.matchPassword(password))) {
+        await accountLock.fail(user.email);
+        res.status(400);
+        throw new Error('Senha atual incorreta');
+    }
+    await accountLock.success(user.email);
+};
+
+// @desc    Dados do cliente logado
+// @route   GET /api/auth/me
+// @access  Private
+const getMyProfile = asyncHandler(async (req, res) => {
+    const user = await User.findById(req.user._id).select('+cpf');
+    if (!user) {
+        res.status(404);
+        throw new Error('Conta não encontrada');
+    }
+    res.json({ success: true, data: profilePayload(user) });
+});
+
+// @desc    Atualiza os dados do cliente. Nome e telefone: direto.
+//          E-mail (é o login) e CPF (vai no PIX): pedem a senha atual.
+// @route   PUT /api/auth/me
+// @access  Private
+const updateMyProfile = asyncHandler(async (req, res) => {
+    const user = await User.findById(req.user._id).select('+cpf +password');
+    if (!user) {
+        res.status(404);
+        throw new Error('Conta não encontrada');
+    }
+    const body = req.body || {};
+    const changes = {};
+
+    if (body.name !== undefined) {
+        const name = typeof body.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : '';
+        if (name.length < 2 || name.length > LIMITS.name || /[<>]/.test(name)) {
+            res.status(400);
+            throw new Error(`Nome inválido (de 2 a ${LIMITS.name} caracteres, sem < ou >)`);
+        }
+        if (name !== user.name) changes.name = name;
+    }
+    if (body.phone !== undefined) {
+        const phone = typeof body.phone === 'string' ? body.phone.replace(/\D/g, '') : '';
+        if (phone.length < 10 || phone.length > 11) {
+            res.status(400);
+            throw new Error('Telefone inválido (use DDD + número)');
+        }
+        if (phone !== user.phone) changes.phone = phone;
+    }
+    if (body.email !== undefined) {
+        const email = normalizeEmail(body.email);
+        if (email.length > LIMITS.email || !EMAIL_REGEX.test(email)) {
+            res.status(400);
+            throw new Error('E-mail inválido');
+        }
+        if (email !== user.email) changes.email = email;
+    }
+    if (body.cpf !== undefined && body.cpf !== '') {
+        if (typeof body.cpf !== 'string' || !isValidCpf(body.cpf)) {
+            res.status(400);
+            throw new Error('CPF inválido. Confira os números digitados.');
+        }
+        const cpf = normalizeCpf(body.cpf);
+        if (cpf !== user.cpf) changes.cpf = cpf;
+    }
+
+    if (Object.keys(changes).length === 0) {
+        return res.json({ success: true, message: 'Nada foi alterado', data: profilePayload(user) });
+    }
+
+    if (changes.email || changes.cpf) {
+        await confirmCurrentPassword(user, body.currentPassword, res);
+    }
+    if (changes.email && await User.exists({ email: changes.email, _id: { $ne: user._id } })) {
+        res.status(400);
+        throw new Error('Este e-mail não pode ser usado. Escolha outro.');
+    }
+
+    const before = { email: user.email };
+    Object.assign(user, changes);
+    try {
+        await user.save();
+    } catch (error) {
+        if (error.code === 11000 && error.keyValue && 'email' in error.keyValue) {
+            res.status(400);
+            throw new Error('Este e-mail não pode ser usado. Escolha outro.');
+        }
+        throw error;
+    }
+
+    const changed = Object.keys(changes).join(', ');
+    if (user.isAdmin || changes.email) {
+        audit('perfil_alterado', { user, req, status: 200, detail: `campos: ${changed}${changes.email ? ` (e-mail antigo ${maskEmail(before.email)})` : ''}` });
+    }
+    res.json({ success: true, message: 'Dados atualizados', data: profilePayload(user) });
+});
+
+// @desc    Troca a senha do cliente logado. Os logins em outros aparelhos
+//          deixam de valer; quem trocou recebe um login novo.
+// @route   PUT /api/auth/me/password
+// @access  Private
+const changeMyPassword = asyncHandler(async (req, res) => {
+    const user = await User.findById(req.user._id).select('+password');
+    if (!user) {
+        res.status(404);
+        throw new Error('Conta não encontrada');
+    }
+    const { currentPassword, newPassword } = req.body || {};
+    await confirmCurrentPassword(user, currentPassword, res);
+
+    if (typeof newPassword !== 'string') {
+        res.status(400);
+        throw new Error('Informe a nova senha');
+    }
+    if (newPassword === currentPassword) {
+        res.status(400);
+        throw new Error('A nova senha precisa ser diferente da atual');
+    }
+    const weak = checkPassword(newPassword, { min: LIMITS.passwordMin, email: user.email, name: user.name });
+    if (weak) {
+        res.status(400);
+        throw new Error(weak);
+    }
+
+    user.password = newPassword; // o model gera o hash e marca passwordChangedAt
+    await user.save();
+    audit('senha_alterada', { user, req, status: 200, detail: 'pela área do cliente' });
+
+    res.json({ success: true, message: 'Senha alterada. Os outros aparelhos foram desconectados.', data: userPayload(user) });
+});
+
 // @desc    Sair: invalida TODOS os tokens deste usuário (em todos os aparelhos)
 // @route   POST /api/auth/logout
 // @access  Private
@@ -220,4 +378,4 @@ const logoutUser = asyncHandler(async (req, res) => {
     res.json({ success: true, message: 'Sessão encerrada em todos os aparelhos' });
 });
 
-module.exports = { authUser, registerUser, logoutUser };
+module.exports = { authUser, registerUser, logoutUser, getMyProfile, updateMyProfile, changeMyPassword };

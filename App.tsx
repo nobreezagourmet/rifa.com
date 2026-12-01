@@ -6,6 +6,7 @@ import PaymentPage from './components/PaymentPage';
 import ResultsPage from './components/ResultsPage';
 import RulesPage from './components/RulesPage';
 import ContactPage from './components/ContactPage';
+import AccountPage from './components/AccountPage';
 import Header from './components/Header';
 import RaffleList from './components/RaffleList';
 import Footer from './components/Footer';
@@ -104,9 +105,9 @@ const App: React.FC = () => {
   }, []);
 
   const handleNavigate = useCallback((view: AppView) => {
-    if (view === AppView.MY_NUMBERS && !authToken) {
+    if ((view === AppView.MY_NUMBERS || view === AppView.ACCOUNT) && !authToken) {
       setSelectedQuotas(0);
-      openAuth(AuthMode.LOGIN, AppView.MY_NUMBERS);
+      openAuth(AuthMode.LOGIN, view);
     } else {
       setCurrentView(view);
     }
@@ -136,6 +137,19 @@ const App: React.FC = () => {
   }, [openAuth]);
 
   const goToRaffles = useCallback(() => setCurrentView(AppView.RAFFLE), []);
+
+  // Área do cliente: nome/e-mail alterados atualizam o cabeçalho e a sessão salva
+  const handleProfileUpdated = useCallback((user: User) => {
+    setCurrentUser((prev) => ({ ...prev, ...user }));
+    if (authToken) saveSession({ user, token: authToken });
+  }, [authToken]);
+
+  // Senha trocada: o servidor devolve um login novo (os antigos deixam de valer)
+  const handleSessionRenewed = useCallback((user: User, token: string) => {
+    setCurrentUser(user);
+    setAuthToken(token);
+    saveSession({ user, token });
+  }, []);
 
   // Lista atualizada: a rifa aberta recebe os números atuais (vendidas/disponíveis).
   // Se ela saiu da lista (encerrada/desativada), é fechada.
@@ -177,6 +191,17 @@ const App: React.FC = () => {
       case AppView.MY_NUMBERS:
         if (!currentUser || !authToken) return null;
         return <MyNumbersPage user={currentUser} authToken={authToken} onNewPurchase={goToRaffles} />;
+
+      case AppView.ACCOUNT:
+        if (!currentUser || !authToken) return null;
+        return (
+          <AccountPage
+            authToken={authToken}
+            onBack={goToRaffles}
+            onProfileUpdated={handleProfileUpdated}
+            onSessionRenewed={handleSessionRenewed}
+          />
+        );
 
       case AppView.RESULTS:
         return <ResultsPage onBack={goToRaffles} />;
@@ -220,6 +245,7 @@ const App: React.FC = () => {
         onLogin={() => openAuth(AuthMode.LOGIN, AppView.RAFFLE)}
         onRegister={() => openAuth(AuthMode.REGISTER, AppView.RAFFLE)}
         onMyNumbers={() => handleNavigate(AppView.MY_NUMBERS)}
+        onAccount={() => handleNavigate(AppView.ACCOUNT)}
         onLogout={handleLogout}
       />
       <main className="w-full max-w-4xl mx-auto">
