@@ -23,6 +23,10 @@ backend/createAdmin.js           # cria/promove administrador
 
 ## Rodando localmente
 
+**Atalho (Windows):** dê dois cliques em `iniciar-local.cmd`. Ele liga o backend (:5000), o
+simulador de PIX (:5056) e o site (:3000) — só o que estiver desligado — e abre o site e o painel.
+O painel fica em **um endereço só**: `http://localhost:5000/admin`.
+
 Requer **Node.js 22 LTS** (o Node 18 já está fora de suporte).
 
 ### 1. Backend

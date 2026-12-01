@@ -102,7 +102,8 @@ const authUser = asyncHandler(async (req, res) => {
     // Verificação em duas etapas: senha certa ainda não basta
     if (has2fa && !codeVerified) {
         if (!code) {
-            return res.status(401).json({ success: false, needs2fa: true, message: 'Digite o código de 6 dígitos do aplicativo autenticador.' });
+            // Senha certa, falta o código: é uma etapa do login, não um erro (sem 401 vermelho no console)
+            return res.status(200).json({ success: false, needs2fa: true, message: 'Digite o código de 6 dígitos do aplicativo autenticador.' });
         }
         const blocked2fa = await twoFactorLock.remaining(email);
         if (blocked2fa) {

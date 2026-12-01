@@ -186,10 +186,12 @@ configureUploads(app);
 const publicDir = path.join(__dirname, 'public');
 const adminPanel = path.join(publicDir, 'index-unificado.html');
 
-app.get(['/', '/admin', '/admin.html', '/admin-panel.html', '/admin-painel'], adminCsp, (req, res) => {
+// O painel tem UM endereço só: /admin. Os endereços antigos redirecionam para ele.
+app.get('/admin', adminCsp, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(adminPanel);
 });
+app.get(['/', '/admin.html', '/admin-panel.html', '/admin-painel'], (req, res) => res.redirect(301, '/admin'));
 app.use(adminCsp, express.static(publicDir, { index: false, dotfiles: 'deny' }));
 
 app.use((req, res) => {
