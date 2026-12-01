@@ -61,6 +61,14 @@ const createOrder = asyncHandler(async (req, res) => {
         throw new Error('Rifa não encontrada ou não está disponível para compra');
     }
 
+    // Valor mínimo do PIX no gateway: avisa antes de reservar qualquer cota
+    const minPix = alphahubService.MIN_PIX_AMOUNT;
+    if (Math.round(raffle.pricePerQuota * quantity * 100) / 100 < minPix) {
+        const minQuotas = Math.ceil(minPix / raffle.pricePerQuota - 1e-9);
+        res.status(400);
+        throw new Error(`O valor mínimo do PIX é ${minPix.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}. Escolha pelo menos ${minQuotas} cotas.`);
+    }
+
     // O gateway exige o CPF do pagador. Ele é pedido na primeira compra e
     // guardado no cadastro (só depois de o PIX ser gerado com ele).
     const buyer = await User.findById(userId).select('+cpf name email phone');

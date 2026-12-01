@@ -13,6 +13,8 @@ interface RafflePageProps {
 }
 
 const STEP = 10;
+// Valor mínimo de uma cobrança PIX no gateway (AlphaHub). O servidor confere de novo.
+const MIN_PIX_AMOUNT = 1;
 
 const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, onPurchase, onNavigate }) => {
   const available = Math.max(0, raffle.availableQuotas);
@@ -38,6 +40,9 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
   const popularPackage = packages.length > 1 ? packages[Math.floor(packages.length / 2)] : undefined;
 
   const totalPrice = quantity * raffle.pricePerQuota;
+  // O banco (AlphaHub) não aceita PIX abaixo de R$ 1,00
+  const minQuantity = raffle.pricePerQuota > 0 ? Math.ceil(MIN_PIX_AMOUNT / raffle.pricePerQuota - 1e-9) : 1;
+  const belowMinimum = quantity > 0 && quantity < minQuantity;
 
   const handleIncrement = () => setQuantity((prev) => Math.min(maxQuantity, prev + STEP));
   const handleDecrement = () => setQuantity((prev) => Math.max(0, prev - STEP));
@@ -160,12 +165,17 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
               <div className="bg-gray-50 border border-gray-100 rounded-xl p-4 text-center mb-6">
                 <p className="text-gray-500">Total a pagar</p>
                 <p className="text-4xl font-extrabold text-gray-900">{RaffleService.formatPrice(totalPrice)}</p>
+                {belowMinimum && (
+                  <p role="alert" className="text-sm text-red-600 mt-2">
+                    O valor mínimo do PIX é {RaffleService.formatPrice(MIN_PIX_AMOUNT)}: escolha pelo menos {minQuantity} cotas.
+                  </p>
+                )}
               </div>
 
               <button
                 type="button"
                 onClick={() => onPurchase(quantity)}
-                disabled={quantity === 0}
+                disabled={quantity === 0 || belowMinimum || minQuantity > maxQuantity}
                 className="w-full btn-primary text-white py-4 px-4 rounded-xl text-lg font-bold disabled:bg-gray-300 disabled:bg-none disabled:cursor-not-allowed disabled:shadow-none disabled:transform-none uppercase tracking-wider"
               >
                 Comprar Agora

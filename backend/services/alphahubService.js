@@ -68,9 +68,13 @@ const generatePixPayment = async ({ amount, customer, productName, productDescri
             : '';
         console.error(`[alphahub] Falha ao gerar PIX (status ${status}): ${error.message}${gatewayError}`);
 
-        // Dado do cliente recusado pelo gateway (ex.: CPF): mensagem útil para quem compra
-        if (error.response && error.response.status === 400) {
-            const err = new Error('O banco recusou os dados do pagador. Confira seu CPF e telefone no cadastro e tente novamente.');
+        // Pedido recusado pelo gateway (ex.: valor mínimo, CPF): mostra o motivo
+        // que a AlphaHub informou, que já vem em português para o cliente.
+        if (error.response && [400, 422].includes(error.response.status)) {
+            const reason = error.response.data && typeof error.response.data.error === 'string'
+                ? error.response.data.error.replace(/[<>]/g, '').trim().slice(0, 200)
+                : '';
+            const err = new Error(reason || 'O banco recusou o pedido de PIX. Confira seus dados e tente novamente.');
             err.status = 400;
             throw err;
         }
@@ -101,4 +105,7 @@ const getTransaction = async (transactionId) => {
     }
 };
 
-module.exports = { generatePixPayment, getTransaction };
+// A AlphaHub recusa cobranças PIX abaixo de R$ 1,00
+const MIN_PIX_AMOUNT = 1;
+
+module.exports = { generatePixPayment, getTransaction, MIN_PIX_AMOUNT };
