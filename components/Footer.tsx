@@ -56,8 +56,8 @@ const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
             {groups.map(([title, items]) => (
               <div key={title || '_'} className="flex flex-col items-center gap-3">
                 {title && <p className="text-sm text-gray-500">{title}</p>}
-                {/* Largura limitada: selos largos (ex.: Site Blindado) se empilham, como nos sites de referência */}
-                <div className="flex flex-wrap items-center justify-center gap-3 max-w-[200px]">
+                {/* Selos do mesmo grupo lado a lado */}
+                <div className="flex flex-wrap items-center justify-center gap-4">
                   {items.map((logo) => {
                     const img = (
                       <img
