@@ -56,7 +56,8 @@ const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
             {groups.map(([title, items]) => (
               <div key={title || '_'} className="flex flex-col items-center gap-3">
                 {title && <p className="text-sm text-gray-500">{title}</p>}
-                <div className="flex flex-wrap items-center justify-center gap-4">
+                {/* Largura limitada: selos largos (ex.: Site Blindado) se empilham, como nos sites de referência */}
+                <div className="flex flex-wrap items-center justify-center gap-3 max-w-[200px]">
                   {items.map((logo) => {
                     const img = (
                       <img
@@ -64,7 +65,7 @@ const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
                         alt={logo.name || 'Logo'}
                         title={logo.name || undefined}
                         loading="lazy"
-                        className="h-14 w-auto max-w-[140px] object-contain"
+                        className="max-h-14 w-auto max-w-[140px] object-contain"
                       />
                     );
                     // Selo com link de verificação: abre a página oficial em outra aba
