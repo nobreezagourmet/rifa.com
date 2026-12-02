@@ -8,7 +8,7 @@ const crypto = require('crypto');
 
 const STEP_SECONDS = 30;
 const DIGITS = 6;
-const ISSUER = process.env.TOTP_ISSUER || 'RaffleHub';
+const ISSUER = process.env.TOTP_ISSUER || 'Cota Aki';
 
 // ---------- Base32 (formato que os apps autenticadores usam) ----------
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';

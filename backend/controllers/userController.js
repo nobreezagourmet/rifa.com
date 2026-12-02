@@ -557,18 +557,9 @@ const requestRecovery = asyncHandler(async (req, res) => {
         console.warn(`[recuperação] pedido para conta de admin SEM 2FA ${maskEmail(email)} ignorado (ative o 2FA no painel ou use npm run create-admin)`);
     }
 
-    // Diagnóstico SÓ fora de produção (no computador): diz por que o código saiu
-    // ou não. Em produção a resposta é sempre a mesma, para não revelar contas.
-    let devInfo;
-    if (process.env.NODE_ENV !== 'production') {
-        if (!user) devInfo = 'Nenhuma conta cadastrada com esse e-mail: nada foi enviado.';
-        else if (user.isAdmin && !user.totpEnabled) devInfo = 'Esta é uma conta de ADMINISTRADOR sem verificação em duas etapas (2FA): por segurança o código NÃO é enviado. Ative o 2FA no painel (Configurações → Segurança da conta) ou redefina a senha no terminal com: npm run create-admin -- <email>';
-        else if (user.status === 'suspended') devInfo = 'Conta suspensa: nada foi enviado.';
-        else if (!eligible) devInfo = 'Um código já foi enviado há menos de 1 minuto para esta conta. Use esse código ou aguarde para pedir outro.';
-        else devInfo = `Código enviado por e-mail para ${maskEmail(user.email)}${notify.emailConfigured() ? '' : ' (SMTP não configurado: o código saiu só no console do backend)'}.`;
-    }
-
-    res.json({ success: true, message: RECOVERY_SENT, ...(devInfo ? { devInfo } : {}) });
+    // Resposta sempre igual (exista a conta ou não). O motivo de cada pedido
+    // fica só no log do servidor ("[recuperação] ...").
+    res.json({ success: true, message: RECOVERY_SENT });
 });
 
 // @desc    Confere o código e define a senha nova (já entra na conta)

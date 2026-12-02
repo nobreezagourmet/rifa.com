@@ -522,7 +522,7 @@ $('twoFactorBox').addEventListener('click', async (e) => {
 function renderBrand(data) {
     $('logoPreview').innerHTML = data.logoUrl
         ? `<img src="${escapeHtml(data.logoUrl)}" alt="Logo" class="max-h-full max-w-full object-contain">`
-        : '<span class="text-gray-400 text-sm text-center">Nenhuma logo enviada (o site usa a logo padrão RaffleHub)</span>';
+        : '<span class="text-gray-400 text-sm text-center">Nenhuma logo enviada (o site usa a logo padrão Cota Aki)</span>';
     renderFooterLogos(data.footerLogos || []);
 }
 
@@ -1451,7 +1451,7 @@ async function loadSupport(page = support.page) {
 
 function renderTicket(t) {
     const phone = String(t.phone || '').replace(/\D/g, '');
-    const greeting = `Olá, ${(t.socialName || t.name).split(' ')[0]}! Aqui é a equipe RaffleHub, sobre o atendimento ${t.protocol}.`;
+    const greeting = `Olá, ${(t.socialName || t.name).split(' ')[0]}! Aqui é a equipe Cota Aki, sobre o atendimento ${t.protocol}.`;
     const wa = phone ? `https://wa.me/55${phone}?text=${encodeURIComponent(greeting)}` : '';
     const mail = t.email ? `mailto:${encodeURIComponent(t.email)}?subject=${encodeURIComponent(`Atendimento ${t.protocol}`)}&body=${encodeURIComponent(`${greeting}\n\n`)}` : '';
     const closed = t.status === 'fechado';

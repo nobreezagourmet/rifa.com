@@ -113,7 +113,7 @@ vale depois de digitar o código (15 min, 5 tentativas). O e-mail antigo recebe 
   ou `WHATSAPP_PROVIDER=evolution` com `EVOLUTION_API_URL`, `EVOLUTION_API_KEY` e `EVOLUTION_INSTANCE`.
 - Canal sem configuração aparece como "Indisponível" no site. Fora de produção, o código é só
   escrito no console do backend (para testar no computador).
-- `SITE_NAME` = nome do site nas mensagens (padrão `RaffleHub`).
+- `SITE_NAME` = nome do site nas mensagens (padrão `Cota Aki`).
 
 ## 4.3. Rifa principal e ordem no site
 

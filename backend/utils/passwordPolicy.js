@@ -19,7 +19,7 @@ const COMMON = new Set([
     'flamengo', 'flamengo1', 'corinthians', 'palmeiras', 'saopaulo', 'vasco123', 'gremio123',
     'internacional', 'cruzeiro', 'botafogo', 'santos123', 'eusouodono', 'amorzinho', 'meuamor1',
     'teamo123', 'gabriel1', 'mariana1', 'beatriz1', 'deus1234', 'jesus123', 'jesuscristo',
-    'rifa1234', 'rifa12345', 'sorteio1', 'raffle123', 'rafflehub',
+    'rifa1234', 'rifa12345', 'sorteio1', 'raffle123', 'rafflehub', 'cotaaki', 'cotaaki1', 'cotaaki123', 'cotaaki2026',
 ]);
 
 /**

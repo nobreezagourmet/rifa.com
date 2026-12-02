@@ -1,4 +1,4 @@
-# RaffleHub — Plataforma de Rifas
+# Cota Aki — Plataforma de Rifas
 
 | Parte | Tecnologia | Onde roda |
 |---|---|---|

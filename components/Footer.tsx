@@ -82,7 +82,7 @@ const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
             ))}
           </div>
         )}
-        <p className="text-xs text-gray-400">© {new Date().getFullYear()} RaffleHub · Todos os direitos reservados.</p>
+        <p className="text-xs text-gray-400">© {new Date().getFullYear()} Cota Aki · Todos os direitos reservados.</p>
       </div>
     </footer>
   );

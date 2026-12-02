@@ -78,7 +78,7 @@ const Conversation: React.FC<{
           <div key={i} className={`flex ${m.from === 'cliente' ? 'justify-end' : 'justify-start'}`}>
             <div className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm whitespace-pre-wrap break-words ${m.from === 'cliente' ? 'bg-emerald-600 text-white rounded-br-sm' : 'bg-gray-100 text-gray-800 rounded-bl-sm border border-gray-200'}`}>
               <p className={`text-[11px] font-semibold mb-0.5 ${m.from === 'cliente' ? 'text-emerald-100' : 'text-emerald-700'}`}>
-                {m.from === 'cliente' ? 'Você' : 'Equipe RaffleHub'} · {fmt(m.at)}
+                {m.from === 'cliente' ? 'Você' : 'Equipe Cota Aki'} · {fmt(m.at)}
               </p>
               {m.text}
             </div>

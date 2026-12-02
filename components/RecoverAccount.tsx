@@ -36,8 +36,6 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
-  // Diagnóstico do servidor: só vem no modo de teste (computador), nunca em produção
-  const [devInfo, setDevInfo] = useState('');
 
   useEffect(() => {
     apiRequest<{ success: boolean; data: Record<Channel, boolean> }>('/auth/recovery/options')
@@ -57,12 +55,11 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
 
     setLoading(true);
     try {
-      const res = await apiRequest<{ success: boolean; message: string; devInfo?: string }>('/auth/recovery/request', {
+      const res = await apiRequest<{ success: boolean; message: string }>('/auth/recovery/request', {
         method: 'POST',
         body: { email: email.trim(), channel, captchaToken },
       });
       setInfo(res.message);
-      setDevInfo(res.devInfo || '');
       setStep('reset');
     } catch (err) {
       setError(getErrorMessage(err, 'Não foi possível enviar o código.'));
@@ -177,12 +174,6 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
       ) : (
         <form onSubmit={resetPassword} className="space-y-4" noValidate>
           {info && <div role="status" className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-sm">{info}</div>}
-          {devInfo && (
-            <div className="bg-amber-50 border border-amber-300 text-amber-900 p-3 rounded-xl text-sm">
-              <p className="font-bold mb-1"><i className="fa-solid fa-flask mr-1"></i>Modo de teste (só aparece no computador)</p>
-              <p className="break-words">{devInfo}</p>
-            </div>
-          )}
           <p className="text-xs text-gray-500">O e-mail pode levar até 2 minutos. Confira também a caixa de spam. Para pedir outro código, aguarde 1 minuto.</p>
 
           <InputField id="rec-code" label="Código de 6 dígitos" type="text" inputMode="numeric" autoComplete="one-time-code"

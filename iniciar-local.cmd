@@ -1,8 +1,8 @@
 @echo off
-REM Liga o sistema RaffleHub no computador (backend, simulador de PIX e site).
+REM Liga o sistema Cota Aki no computador (backend, simulador de PIX e site).
 REM De dois cliques neste arquivo. Ele so liga o que estiver desligado:
 REM clicar de novo NAO cria um segundo backend.
-title RaffleHub - iniciar sistema local
+title Cota Aki - iniciar sistema local
 cd /d "%~dp0"
 
 if not exist "backend\.env" (
@@ -11,9 +11,9 @@ if not exist "backend\.env" (
   exit /b 1
 )
 
-call :ligar 5000 "RaffleHub BACKEND 5000 - NAO FECHE" "backend" "npm start"
-call :ligar 5056 "RaffleHub SIMULADOR PIX 5056 - NAO FECHE" "backend" "node dev\payment-simulator.js"
-call :ligar 3000 "RaffleHub SITE 3000 - NAO FECHE" "." "npm run dev"
+call :ligar 5000 "Cota Aki BACKEND 5000 - NAO FECHE" "backend" "npm start"
+call :ligar 5056 "Cota Aki SIMULADOR PIX 5056 - NAO FECHE" "backend" "node dev\payment-simulator.js"
+call :ligar 3000 "Cota Aki SITE 3000 - NAO FECHE" "." "npm run dev"
 
 echo.
 echo Aguardando o backend responder...
@@ -21,7 +21,7 @@ for /l %%i in (1,1,40) do (
   curl -s -o nul -f http://127.0.0.1:5000/api/health && goto pronto
   timeout /t 1 /nobreak >nul
 )
-echo [ERRO] O backend nao respondeu. Veja a janela "RaffleHub BACKEND 5000".
+echo [ERRO] O backend nao respondeu. Veja a janela "Cota Aki BACKEND 5000".
 pause
 exit /b 1
 

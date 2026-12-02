@@ -103,7 +103,7 @@ const sendWhatsapp = async ({ phone, text }) => {
     }
 };
 
-const siteName = () => process.env.SITE_NAME || 'RaffleHub';
+const siteName = () => process.env.SITE_NAME || 'Cota Aki';
 
 // Código de recuperação de conta, pelo canal escolhido
 const sendRecoveryCode = async ({ channel, user, code, minutes }) => {

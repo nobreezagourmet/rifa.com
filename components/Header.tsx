@@ -28,7 +28,7 @@ const Header: React.FC<HeaderProps> = ({ user, logoUrl, onHome, onLogin, onRegis
                 <i className="fa-solid fa-ticket"></i>
               </span>
               <span className="text-xl font-extrabold text-gray-900 tracking-tight">
-                Raffle<span className="text-emerald-600">Hub</span>
+                Cota <span className="text-emerald-600">Aki</span>
               </span>
             </>
           )}
