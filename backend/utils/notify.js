@@ -158,6 +158,45 @@ const sendEmailChangedNotice = async ({ to, name, newEmail }) => {
     });
 };
 
+// Endereço do site (para links nos e-mails): SITE_URL ou o 1º de CORS_ORIGINS
+const siteUrl = () => {
+    const raw = process.env.SITE_URL || String(process.env.CORS_ORIGINS || '').split(',')[0];
+    try {
+        const url = new URL(String(raw).trim());
+        return /^https?:$/.test(url.protocol) ? url.origin : '';
+    } catch {
+        return '';
+    }
+};
+
+// Resposta da equipe a um atendimento ("Fale conosco"), no e-mail que o cliente informou
+const sendSupportReply = async ({ to, name, protocol, subjectLabel, text, closed }) => {
+    const first = String(name || '').split(' ')[0] || 'cliente';
+    const site = siteUrl();
+    const intro = `A equipe ${siteName()} respondeu o seu atendimento ${protocol} (${subjectLabel}):`;
+    const how = `Para ver a conversa completa ou responder, acesse ${site || `o site ${siteName()}`} → Fale conosco → Acompanhar, `
+        + `com o protocolo ${protocol} e o código de acesso que apareceu quando você enviou a mensagem. `
+        + 'Se você estava logado, a conversa também fica em "Minhas mensagens".';
+    const end = closed ? 'Este atendimento foi encerrado. Se precisar de mais alguma coisa, envie uma nova mensagem pelo Fale conosco.' : '';
+    const warn = 'Não responda este e-mail: as respostas são lidas pelo site.';
+
+    await sendEmail({
+        to,
+        subject: `Resposta ao seu atendimento ${protocol} — ${siteName()}`,
+        text: `Olá, ${first}.\n\n${intro}\n\n${text}\n\n${how}${end ? `\n\n${end}` : ''}\n\n${warn}`,
+        html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#111827">
+  <p>Olá, ${escapeHtml(first)}.</p>
+  <p>${escapeHtml(intro)}</p>
+  <div style="white-space:pre-wrap;background:#f3f4f6;border-left:4px solid #059669;padding:12px 16px;border-radius:8px">${escapeHtml(text)}</div>
+  <p>${escapeHtml(how)}</p>
+  ${site ? `<p><a href="${escapeHtml(site)}" style="display:inline-block;background:#059669;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:bold">Abrir o site</a></p>` : ''}
+  ${end ? `<p><b>${escapeHtml(end)}</b></p>` : ''}
+  <p style="color:#6b7280;font-size:13px">${escapeHtml(warn)}</p>
+</div>`,
+    });
+};
+
 module.exports = {
-    availableChannels, sendRecoveryCode, sendEmailChangeCode, sendEmailChangedNotice, emailConfigured, whatsappProvider,
+    availableChannels, sendRecoveryCode, sendEmailChangeCode, sendEmailChangedNotice, sendSupportReply,
+    emailConfigured, whatsappProvider,
 };

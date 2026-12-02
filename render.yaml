@@ -51,6 +51,8 @@ services:
       # Recuperação de conta: código por e-mail (SMTP) e/ou WhatsApp (DEPLOY.md, passo 4.2)
       - key: SITE_NAME
         sync: false
+      - key: SITE_URL
+        sync: false          # endereço do site nos e-mails (vazio = 1º de CORS_ORIGINS)
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT

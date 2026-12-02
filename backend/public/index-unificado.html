@@ -301,7 +301,7 @@
                         </button>
                     </div>
                     <div id="buyersSummary" class="flex flex-wrap gap-2 text-sm mb-4"></div>
-                    <input type="search" id="buyersSearch" class="field mb-4" placeholder="Buscar por número (ex.: 42), nome, e-mail ou telefone (com DDD)">
+                    <input type="search" id="buyersSearch" name="busca-compradores" autocomplete="off" class="field mb-4" placeholder="Buscar por número (ex.: 42), nome, e-mail ou telefone (com DDD)">
                     <div id="buyersList" class="space-y-3"></div>
                 </section>
 
@@ -386,7 +386,7 @@
                             </button>
                         </div>
                     </div>
-                    <input type="search" id="leadsSearch" class="field mb-4" placeholder="Buscar cliente por nome, e-mail, telefone ou código (LED-000123)">
+                    <input type="search" id="leadsSearch" name="busca-clientes" autocomplete="off" class="field mb-4" placeholder="Buscar cliente por nome, e-mail, telefone ou código (LED-000123)">
                     <div id="leadsList"></div>
                     <div id="leadsPager" class="flex flex-wrap items-center justify-center gap-3 mt-4"></div>
                 </section>
@@ -402,7 +402,7 @@
                         <button type="button" data-status="respondido" class="support-tab px-3 py-1.5 rounded-lg text-sm font-semibold">Respondidas <span data-count="respondido">0</span></button>
                         <button type="button" data-status="fechado" class="support-tab px-3 py-1.5 rounded-lg text-sm font-semibold">Encerradas <span data-count="fechado">0</span></button>
                         <button type="button" data-status="" class="support-tab px-3 py-1.5 rounded-lg text-sm font-semibold">Todas</button>
-                        <input type="search" id="supportSearch" class="field flex-1 min-w-[200px]" placeholder="Buscar por protocolo, nome, e-mail ou telefone">
+                        <input type="search" id="supportSearch" name="busca-atendimento" autocomplete="off" class="field flex-1 min-w-[200px]" placeholder="Buscar por protocolo, nome, e-mail ou telefone">
                     </div>
                     <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
                         <div class="lg:col-span-2">

@@ -1053,6 +1053,7 @@ async function loadBuyers(id) {
 
 function renderBuyers() {
     if (!buyersData) return;
+    wasAutofilled($('buyersSearch'));
     const term = $('buyersSearch').value.trim().toLowerCase();
     const digits = looksLikeNumber(term) ? Number(onlyDigits(term)) : null;
     const winning = buyersData.raffle.winningNumber;
@@ -1251,6 +1252,7 @@ let leadsSearchTimer = null;
 async function loadLeads(page = leadsPage) {
     const container = $('leadsList');
     const pager = $('leadsPager');
+    wasAutofilled($('leadsSearch'));
     const term = $('leadsSearch').value.trim();
     leadsPage = page;
     container.innerHTML = '<p class="text-gray-600"><i class="fas fa-spinner fa-spin mr-2"></i>Carregando clientes...</p>';
@@ -1358,6 +1360,7 @@ $('leadsPager').addEventListener('click', (e) => {
 });
 $('leadsSearch').addEventListener('input', () => {
     clearTimeout(leadsSearchTimer);
+    if (wasAutofilled($('leadsSearch'))) return;
     leadsSearchTimer = setTimeout(() => loadLeads(1), 350);
 });
 
@@ -1394,6 +1397,21 @@ $('exportLeadsBtn').addEventListener('click', async () => {
     }
 });
 
+// O navegador às vezes preenche campos de busca com o e-mail salvo do login
+// (e a lista some, filtrada por esse e-mail). Valor vindo do preenchimento
+// automático é apagado e ignorado.
+function wasAutofilled(input) {
+    let auto = false;
+    try { auto = input.matches(':autofill'); } catch { /* navegador antigo */ }
+    try { auto = auto || input.matches(':-webkit-autofill'); } catch { /* idem */ }
+    const loginEmail = currentUser && currentUser.email ? String(currentUser.email).toLowerCase() : '';
+    if (auto || (loginEmail && input.value.trim().toLowerCase() === loginEmail)) {
+        input.value = '';
+        return true;
+    }
+    return false;
+}
+
 // ---------- Atendimento (Fale conosco) ----------
 const support = { status: 'aberto', q: '', page: 1, selected: null, timer: null };
 const SUPPORT_BADGE = {
@@ -1417,6 +1435,7 @@ function paintSupportTabs(counts) {
 
 async function loadSupport(page = support.page) {
     support.page = page;
+    if (wasAutofilled($('supportSearch'))) support.q = '';
     const list = $('supportList');
     list.innerHTML = '<p class="text-gray-600 text-sm"><i class="fas fa-spinner fa-spin mr-2"></i>Carregando...</p>';
     $('supportPager').innerHTML = '';
@@ -1427,7 +1446,9 @@ async function loadSupport(page = support.page) {
         const res = await api(`/api/admin/support?${params}`);
         paintSupportTabs(res.counts);
         if (!res.data.length) {
-            list.innerHTML = `<p class="text-gray-500 text-sm bg-gray-50 rounded-lg p-4 text-center">${support.q ? `Nada encontrado para "${escapeHtml(support.q)}".` : 'Nenhuma mensagem aqui.'}</p>`;
+            list.innerHTML = support.q
+                ? `<div class="text-gray-500 text-sm bg-gray-50 rounded-lg p-4 text-center">Nada encontrado para "${escapeHtml(support.q)}".<br><button type="button" data-support-clear class="mt-2 text-blue-700 font-semibold hover:underline"><i class="fas fa-times mr-1"></i>Limpar busca</button></div>`
+                : '<p class="text-gray-500 text-sm bg-gray-50 rounded-lg p-4 text-center">Nenhuma mensagem aqui.</p>';
             return;
         }
         list.innerHTML = res.data.map((t) => `
@@ -1484,7 +1505,7 @@ function renderTicket(t) {
                     <div class="max-w-[85%] rounded-2xl px-4 py-2 text-sm break-words ${m.from === 'equipe' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-800 border border-gray-200'}"><p class="text-[11px] font-semibold mb-0.5 ${m.from === 'equipe' ? 'text-blue-100' : 'text-gray-500'}">${m.from === 'equipe' ? `Equipe${m.admin ? ` (${escapeHtml(m.admin)})` : ''}` : 'Cliente'} · ${escapeHtml(shortDateTime(m.at))}</p><span class="whitespace-pre-wrap">${escapeHtml(m.text)}</span></div>
                 </div>`).join('')}
         </div>
-        <textarea id="supportReplyText" rows="3" maxlength="2000" class="field mb-2" placeholder="Escreva a resposta (o cliente vê no site)"></textarea>
+        <textarea id="supportReplyText" rows="3" maxlength="2000" class="field mb-2" placeholder="Escreva a resposta (o cliente vê no site e recebe no e-mail dele)"></textarea>
         <div id="supportReplyStatus" class="mb-2"></div>
         <div class="flex flex-wrap gap-2">
             <button type="button" data-support-action="reply" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium"><i class="fas fa-paper-plane mr-2"></i>Enviar resposta</button>
@@ -1519,10 +1540,17 @@ $('supportTabs').addEventListener('click', (e) => {
 });
 $('supportSearch').addEventListener('input', () => {
     clearTimeout(support.timer);
+    if (wasAutofilled($('supportSearch'))) return;
     support.timer = setTimeout(() => { support.q = $('supportSearch').value.trim(); loadSupport(1); }, 350);
 });
 $('reloadSupportBtn').addEventListener('click', () => { loadSupport(support.page); if (support.selected) openTicket(support.selected); });
 $('supportList').addEventListener('click', (e) => {
+    if (e.target.closest('[data-support-clear]')) {
+        $('supportSearch').value = '';
+        support.q = '';
+        loadSupport(1);
+        return;
+    }
     const b = e.target.closest('[data-ticket]');
     if (b) openTicket(b.dataset.ticket);
 });
@@ -1548,7 +1576,8 @@ $('supportDetail').addEventListener('click', async (e) => {
             res = await api(`/api/admin/support/${encodeURIComponent(support.selected)}`, { method: 'PATCH', body: { status: action === 'close' ? 'fechado' : 'aberto' } });
         }
         renderTicket(res.data);
-        notify(res.message, 'success');
+        // Resposta salva mas o e-mail falhou: aviso em vermelho
+        notify(res.message, res.emailSent === false && /Não foi possível/.test(res.message) ? 'error' : 'success');
         loadSupport(support.page);
     } catch (error) {
         showStatus('supportReplyStatus', error.message, 'error');

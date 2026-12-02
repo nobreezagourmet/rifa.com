@@ -113,7 +113,11 @@ vale depois de digitar o código (15 min, 5 tentativas). O e-mail antigo recebe 
   ou `WHATSAPP_PROVIDER=evolution` com `EVOLUTION_API_URL`, `EVOLUTION_API_KEY` e `EVOLUTION_INSTANCE`.
 - Canal sem configuração aparece como "Indisponível" no site. Fora de produção, o código é só
   escrito no console do backend (para testar no computador).
-- `SITE_NAME` = nome do site nas mensagens (padrão `Cota Aki`).
+- `SITE_NAME` = nome do site nas mensagens (padrão `Cota Aki`). `SITE_URL` = endereço do site nos links dos
+  e-mails (vazio = o 1º endereço de `CORS_ORIGINS`).
+
+**Atendimento (Fale conosco)**: quando a equipe responde um chamado no painel, a resposta fica no site **e**
+vai para o e-mail que o cliente informou (se ele só deu telefone, o painel avisa para usar o WhatsApp).
 
 ## 4.3. Rifa principal e ordem no site
 
