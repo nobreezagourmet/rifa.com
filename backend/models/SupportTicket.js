@@ -14,7 +14,9 @@ const messageSchema = new mongoose.Schema({
 
 const supportTicketSchema = new mongoose.Schema({
     protocol: { type: String, required: true, unique: true },
-    accessCodeHash: { type: String, required: true, select: false },
+    // Código de acesso dos atendimentos antigos (de visitantes). Hoje o atendimento
+    // é sempre de uma conta e o cliente acompanha em "Minhas mensagens".
+    accessCodeHash: { type: String, default: null, select: false },
     name: { type: String, required: true, trim: true, maxlength: 100 },
     socialName: { type: String, default: '', trim: true, maxlength: 100 },
     phone: { type: String, default: '' },

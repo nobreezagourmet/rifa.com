@@ -116,7 +116,7 @@ vale depois de digitar o código (15 min, 5 tentativas). O e-mail antigo recebe 
 - `SITE_NAME` = nome do site nas mensagens (padrão `Cota Aki`).
 
 **Atendimento (Fale conosco)**: a equipe responde e encerra os chamados no próprio painel; o cliente vê a
-resposta no site ("Acompanhar" com protocolo e código, ou "Minhas mensagens" se tiver conta).
+resposta no site, em "Minhas mensagens" (enviar mensagem exige login).
 
 ## 4.3. Rifa principal e ordem no site
 
@@ -144,7 +144,7 @@ Aparecem no fim do site, acima do copyright.
 ## 4.6. Atendimento (Fale conosco)
 
 - O cliente envia a dúvida pelo cartão **"Dúvidas? Fale com a nossa equipe"** (rodapé do site).
-  Recebe um **protocolo + código de acesso** para acompanhar; logado, vê em "Minhas mensagens".
+  É preciso estar logado; a resposta aparece em **"Minhas mensagens"**.
 - No painel, seção **Atendimento**: abertas / respondidas / encerradas, busca, conversa,
   resposta (o cliente vê no site) e atalhos de **WhatsApp** e **e-mail**.
 - O formulário usa o mesmo CAPTCHA do cadastro (Turnstile, ação `contact`) e tem limite de

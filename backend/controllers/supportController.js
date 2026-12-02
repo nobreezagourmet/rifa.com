@@ -24,13 +24,9 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MSG_MIN = 20;
 const MSG_MAX = 500;
 const REPLY_MAX = 2000;
-// Sem letras/números parecidos (0/O, 1/I/L): fácil de digitar
-const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 const clean = (v, max) => (typeof v === 'string' ? v.trim().replace(/[ \t]+/g, ' ').slice(0, max) : '');
 const cleanText = (v, max) => (typeof v === 'string' ? v.replace(/\r\n/g, '\n').trim().slice(0, max + 1) : '');
-const hashCode = (code) => crypto.createHash('sha256').update(String(code).toUpperCase().replace(/[^A-Z0-9]/g, '')).digest('hex');
-const newCode = () => Array.from(crypto.randomBytes(8), (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
 const newProtocol = () => {
     const d = new Date();
     const ymd = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
@@ -79,17 +75,12 @@ const checkText = (text, min, max) => {
     if (text.length > max) throw httpError(400, `A mensagem pode ter no máximo ${max} caracteres`);
 };
 
-// Localiza o atendimento do cliente: logado e dono do atendimento, OU protocolo + código
+// Localiza um atendimento do cliente logado (só o dono enxerga o próprio atendimento)
 const findOwnTicket = async (req) => {
     const protocol = clean(req.body.protocol, 30).toUpperCase();
     if (!/^AT-\d{6}-\d{5}$/.test(protocol)) throw httpError(400, 'Protocolo inválido (formato AT-000000-00000)');
-    const ticket = await SupportTicket.findOne({ protocol }).select('+accessCodeHash').populate('raffleId', 'title');
-    const ownsByLogin = ticket && req.user && ticket.userId && String(ticket.userId) === String(req.user._id);
-    if (ownsByLogin) return ticket;
-    const code = clean(req.body.code, 20);
-    const ok = ticket && code && crypto.timingSafeEqual(Buffer.from(hashCode(code)), Buffer.from(ticket.accessCodeHash));
-    // Mesma mensagem para protocolo inexistente e código errado
-    if (!ok) throw httpError(404, 'Protocolo ou código de acesso incorreto');
+    const ticket = await SupportTicket.findOne({ protocol, userId: req.user._id }).populate('raffleId', 'title');
+    if (!ticket) throw httpError(404, 'Atendimento não encontrado');
     return ticket;
 };
 
@@ -97,7 +88,7 @@ const findOwnTicket = async (req) => {
 
 // @desc    Envia uma dúvida pelo "Fale conosco"
 // @route   POST /api/support
-// @access  Público (com CAPTCHA e limite por IP). Logado: o atendimento fica na conta.
+// @access  Private (com CAPTCHA e limite por IP): o atendimento fica na conta do cliente
 const createTicket = asyncHandler(async (req, res) => {
     const name = clean(req.body.name, 101);
     const socialName = clean(req.body.socialName, 101);
@@ -129,15 +120,13 @@ const createTicket = asyncHandler(async (req, res) => {
         throw httpError(400, 'Confirme que você não é um robô e tente novamente.');
     }
 
-    const code = newCode();
     let ticket;
     for (let attempt = 1; ; attempt += 1) {
         try {
             ticket = await SupportTicket.create({
                 protocol: newProtocol(),
-                accessCodeHash: hashCode(code),
                 name, socialName, email, phone, subject,
-                userId: req.user ? req.user._id : null,
+                userId: req.user._id,
                 raffleId: raffle ? raffle._id : null,
                 messages: [{ from: 'cliente', text: message }],
             });
@@ -150,21 +139,13 @@ const createTicket = asyncHandler(async (req, res) => {
     res.status(201).json({
         success: true,
         message: 'Mensagem enviada! Nossa equipe vai responder em breve.',
-        data: { protocol: ticket.protocol, accessCode: code },
+        data: forCustomer(ticket),
     });
 });
 
-// @desc    Acompanhar um atendimento (protocolo + código, ou logado e dono)
-// @route   POST /api/support/lookup   { protocol, code }
-// @access  Público (com limite por IP)
-const lookupTicket = asyncHandler(async (req, res) => {
-    const ticket = await findOwnTicket(req);
-    res.json({ success: true, data: forCustomer(ticket) });
-});
-
 // @desc    Cliente responde no próprio atendimento
-// @route   POST /api/support/reply   { protocol, code?, text }
-// @access  Público (com limite por IP)
+// @route   POST /api/support/reply   { protocol, text }
+// @access  Private (só o dono do atendimento)
 const customerReply = asyncHandler(async (req, res) => {
     const ticket = await findOwnTicket(req);
     if (ticket.status === 'fechado') throw httpError(409, 'Este atendimento foi encerrado. Envie uma nova mensagem pelo Fale conosco.');
@@ -259,7 +240,7 @@ const adminReply = asyncHandler(async (req, res) => {
     await t.save();
     await t.populate('messages.adminId', 'name');
     // A resposta fica no próprio atendimento: o cliente vê no site
-    // ("Acompanhar" com protocolo e código, ou "Minhas mensagens" se tiver conta).
+    // em "Minhas mensagens".
     res.json({
         success: true,
         message: t.status === 'fechado' ? 'Resposta enviada e atendimento encerrado' : 'Resposta enviada (o cliente vê no site)',
@@ -278,6 +259,6 @@ const adminSetStatus = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
-    createTicket, lookupTicket, customerReply, myTickets,
+    createTicket, customerReply, myTickets,
     adminList, adminGet, adminReply, adminSetStatus,
 };

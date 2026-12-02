@@ -211,7 +211,16 @@ const App: React.FC = () => {
         return <RulesPage onBack={goToRaffles} />;
 
       case AppView.CONTACT:
-        return <ContactPage key={authToken ? 'logado' : 'visitante'} user={currentUser} authToken={authToken} onBack={goToRaffles} />;
+        return (
+          <ContactPage
+            key={authToken ? 'logado' : 'visitante'}
+            user={currentUser}
+            authToken={authToken}
+            onBack={goToRaffles}
+            onLogin={() => openAuth(AuthMode.LOGIN, AppView.CONTACT)}
+            onRegister={() => openAuth(AuthMode.REGISTER, AppView.CONTACT)}
+          />
+        );
 
       case AppView.RAFFLE:
       default:

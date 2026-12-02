@@ -113,11 +113,14 @@ interface ContactPageProps {
   user: User | null;
   authToken: string | null;
   onBack: () => void;
+  // Sem login: entrar ou cadastrar (o atendimento fica ligado à conta)
+  onLogin: () => void;
+  onRegister: () => void;
 }
 
-type Tab = 'enviar' | 'acompanhar' | 'minhas';
+type Tab = 'enviar' | 'minhas';
 
-const ContactPage: React.FC<ContactPageProps> = ({ user, authToken, onBack }) => {
+const ContactPage: React.FC<ContactPageProps> = ({ user, authToken, onBack, onLogin, onRegister }) => {
   const [tab, setTab] = useState<Tab>('enviar');
 
   // ----- Enviar -----
@@ -128,17 +131,12 @@ const ContactPage: React.FC<ContactPageProps> = ({ user, authToken, onBack }) =>
   const captchaRef = useRef<TurnstileHandle>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
-  const [sent, setSent] = useState<{ protocol: string; accessCode: string } | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  // ----- Acompanhar -----
-  const [lookup, setLookup] = useState({ protocol: '', code: '' });
-  const [ticket, setTicket] = useState<Ticket | null>(null);
-  const [lookupError, setLookupError] = useState('');
-  const [lookingUp, setLookingUp] = useState(false);
+  const [sent, setSent] = useState<Ticket | null>(null);
 
   // ----- Minhas mensagens -----
   const [mine, setMine] = useState<Ticket[] | null>(null);
+  // Conversa aberta em "Minhas mensagens"
+  const [ticket, setTicket] = useState<Ticket | null>(null);
 
   useEffect(() => {
     // Rifas para o campo opcional "Rifa": ativas + concluídas
@@ -180,13 +178,12 @@ const ContactPage: React.FC<ContactPageProps> = ({ user, authToken, onBack }) =>
     if (v) return;
     setSending(true);
     try {
-      const res = await apiRequest<{ data: { protocol: string; accessCode: string } }>('/support', {
+      const res = await apiRequest<{ data: Ticket }>('/support', {
         method: 'POST',
         token: authToken,
         body: { ...form, socialName: showSocial ? form.socialName : '', captchaToken },
       });
       setSent(res.data);
-      setLookup({ protocol: res.data.protocol, code: res.data.accessCode });
     } catch (err) {
       setSendError(getErrorMessage(err));
       captchaRef.current?.reset();
@@ -195,42 +192,16 @@ const ContactPage: React.FC<ContactPageProps> = ({ user, authToken, onBack }) =>
     }
   };
 
-  const doLookup = async (e?: React.FormEvent, override?: { protocol: string; code: string }) => {
-    e?.preventDefault();
-    const q = override || lookup;
-    setLookingUp(true);
-    setLookupError('');
-    try {
-      const res = await apiRequest<{ data: Ticket }>('/support/lookup', { method: 'POST', token: authToken, body: { protocol: q.protocol.trim().toUpperCase(), code: q.code.trim() } });
-      setTicket(res.data);
-    } catch (err) {
-      setTicket(null);
-      setLookupError(getErrorMessage(err));
-    } finally {
-      setLookingUp(false);
-    }
-  };
-
   const reply = async (text: string) => {
     if (!ticket) return;
-    const res = await apiRequest<{ data: Ticket }>('/support/reply', { method: 'POST', token: authToken, body: { protocol: ticket.protocol, code: lookup.code.trim(), text } });
+    const res = await apiRequest<{ data: Ticket }>('/support/reply', { method: 'POST', token: authToken, body: { protocol: ticket.protocol, text } });
     setTicket(res.data);
     setMine((list) => (list ? list.map((t) => (t.protocol === res.data.protocol ? res.data : t)) : list));
   };
 
-  const copyCodes = async () => {
-    if (!sent) return;
-    try {
-      await navigator.clipboard.writeText(`Protocolo: ${sent.protocol}\nCódigo de acesso: ${sent.accessCode}`);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch { /* sem área de transferência */ }
-  };
-
   const tabs: { id: Tab; label: string; icon: string }[] = [
     { id: 'enviar', label: 'Enviar mensagem', icon: 'fa-paper-plane' },
-    { id: 'acompanhar', label: 'Acompanhar', icon: 'fa-magnifying-glass' },
-    ...(authToken ? [{ id: 'minhas' as Tab, label: 'Minhas mensagens', icon: 'fa-inbox' }] : []),
+    { id: 'minhas', label: 'Minhas mensagens', icon: 'fa-inbox' },
   ];
 
   const renderSend = () => {
@@ -241,22 +212,11 @@ const ContactPage: React.FC<ContactPageProps> = ({ user, authToken, onBack }) =>
             <i className="fa-solid fa-check text-2xl text-emerald-600"></i>
           </div>
           <h2 className="text-xl font-extrabold text-gray-900">Mensagem recebida!</h2>
-          <p className="text-gray-600">Nossa equipe vai responder por aqui{form.phone || form.email ? ' e pelo contato que você informou' : ''}.</p>
-          <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 text-left">
-            <p className="text-sm text-gray-500">Protocolo</p>
-            <p className="font-mono text-lg font-bold text-gray-900">{sent.protocol}</p>
-            <p className="text-sm text-gray-500 mt-2">Código de acesso</p>
-            <p className="font-mono text-lg font-bold text-gray-900 tracking-widest">{sent.accessCode}</p>
-            <p className="text-xs text-amber-700 mt-2"><i className="fa-solid fa-triangle-exclamation mr-1"></i>Guarde os dois: eles servem para acompanhar a resposta.</p>
-          </div>
-          <div className="flex flex-wrap gap-2 justify-center">
-            <button type="button" onClick={copyCodes} className="border border-gray-300 text-gray-800 hover:bg-gray-50 font-semibold py-2 px-4 rounded-xl">
-              <i className={`fa-solid ${copied ? 'fa-check' : 'fa-copy'} mr-2`}></i>{copied ? 'Copiado' : 'Copiar'}
-            </button>
-            <button type="button" onClick={() => { setTab('acompanhar'); doLookup(undefined, { protocol: sent.protocol, code: sent.accessCode }); }} className="btn-primary text-white font-semibold py-2 px-4 rounded-xl">
-              Acompanhar atendimento
-            </button>
-          </div>
+          <p className="text-gray-600">Nossa equipe vai responder em <span className="font-semibold">Minhas mensagens</span>.</p>
+          <p className="text-sm text-gray-500">Protocolo <span className="font-mono font-bold text-gray-900">{sent.protocol}</span></p>
+          <button type="button" onClick={() => { setTab('minhas'); setTicket(sent); setSent(null); }} className="btn-primary text-white font-semibold py-2 px-4 rounded-xl">
+            Ver minhas mensagens
+          </button>
         </div>
       );
     }
@@ -316,20 +276,6 @@ const ContactPage: React.FC<ContactPageProps> = ({ user, authToken, onBack }) =>
     );
   };
 
-  const renderTrack = () => (
-    <div className="space-y-5">
-      <form onSubmit={doLookup} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
-        <input className={`${fieldClass} font-mono uppercase`} placeholder="Protocolo (AT-...)" value={lookup.protocol} onChange={(e) => setLookup((l) => ({ ...l, protocol: e.target.value }))} aria-label="Protocolo" />
-        <input className={`${fieldClass} font-mono uppercase`} placeholder="Código de acesso" value={lookup.code} onChange={(e) => setLookup((l) => ({ ...l, code: e.target.value }))} aria-label="Código de acesso" />
-        <button type="submit" disabled={lookingUp || !lookup.protocol} className="btn-primary text-white font-semibold py-2.5 px-5 rounded-xl disabled:opacity-50">
-          {lookingUp ? 'Buscando...' : 'Consultar'}
-        </button>
-      </form>
-      {lookupError && <p className="text-sm text-red-600" role="alert">{lookupError}</p>}
-      {ticket && <Conversation ticket={ticket} onReply={reply} />}
-    </div>
-  );
-
   const renderMine = () => {
     if (mine === null) return <div className="flex justify-center p-6 text-emerald-600"><SpinnerIcon className="animate-spin h-6 w-6" /></div>;
     if (ticket && mine.some((t) => t.protocol === ticket.protocol)) {
@@ -364,9 +310,10 @@ const ContactPage: React.FC<ContactPageProps> = ({ user, authToken, onBack }) =>
         <span className="w-11 h-11 shrink-0 rounded-xl bg-gray-100 flex items-center justify-center"><i className="fa-regular fa-envelope text-gray-700 text-lg"></i></span>
         <div>
           <h1 className="text-2xl font-extrabold text-gray-900">Fale conosco</h1>
-          <p className="text-gray-500 text-sm">Tire suas dúvidas com a nossa equipe. Respondemos por aqui e pelo contato que você informar.</p>
+          <p className="text-gray-500 text-sm">Tire suas dúvidas com a nossa equipe. A resposta aparece em "Minhas mensagens".</p>
         </div>
       </div>
+      {authToken && (
       <div className="flex gap-1 bg-gray-100 rounded-xl p-1 mb-6" role="tablist">
         {tabs.map((t) => (
           <button
@@ -374,16 +321,29 @@ const ContactPage: React.FC<ContactPageProps> = ({ user, authToken, onBack }) =>
             type="button"
             role="tab"
             aria-selected={tab === t.id}
-            onClick={() => { setTab(t.id); if (t.id !== 'acompanhar') setTicket(null); }}
+            onClick={() => { setTab(t.id); setTicket(null); setSent(null); }}
             className={`flex-1 text-sm font-semibold py-2 px-2 rounded-lg transition-colors ${tab === t.id ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-800'}`}
           >
             <i className={`fa-solid ${t.icon} mr-1.5 hidden sm:inline`}></i>{t.label}
           </button>
         ))}
       </div>
-      {tab === 'enviar' && renderSend()}
-      {tab === 'acompanhar' && renderTrack()}
-      {tab === 'minhas' && renderMine()}
+      )}
+      {!authToken ? (
+        // Sem login: o atendimento fica na conta do cliente (é lá que ele vê a resposta)
+        <div className="text-center space-y-4 py-4">
+          <p className="text-gray-700">Entre na sua conta para falar com a nossa equipe. As respostas ficam em <span className="font-semibold">Minhas mensagens</span>.</p>
+          <div className="flex flex-wrap gap-2 justify-center">
+            <button type="button" onClick={onLogin} className="btn-primary text-white font-semibold py-2.5 px-6 rounded-xl">Entrar</button>
+            <button type="button" onClick={onRegister} className="border border-gray-300 text-gray-800 hover:bg-gray-50 font-semibold py-2.5 px-6 rounded-xl">Cadastrar</button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {tab === 'enviar' && renderSend()}
+          {tab === 'minhas' && renderMine()}
+        </>
+      )}
     </div>
   );
 };
