@@ -380,7 +380,7 @@ const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect, onLoaded, onOpe
           </div>
           {raffles.length > 1 && (
             <section>
-              <h2 className="text-lg font-extrabold text-gray-900 mb-3">Outras rifas</h2>
+              <h2 className="text-lg font-extrabold text-gray-900 mb-3">Veja mais rifas</h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {raffles.slice(1).map((raffle) => (
                   <div key={raffle.id} id={`rifa-${raffle.id}`} className={`scroll-mt-4 ${raffle.id === openRaffleId ? 'md:col-span-2' : ''}`}>

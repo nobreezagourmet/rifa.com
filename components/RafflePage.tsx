@@ -78,9 +78,9 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
           <div className="absolute inset-0 bg-black/55 rounded-2xl"></div>
           <div className="relative z-10">
             <h1 className="text-3xl md:text-5xl font-extrabold text-white leading-tight">{raffle.title}</h1>
-            <p className="mt-2 text-lg text-emerald-200 font-medium">
-              {raffle.description || 'Participe e concorra!'}
-            </p>
+            {raffle.description && (
+              <p className="mt-2 text-lg text-emerald-200 font-medium">{raffle.description}</p>
+            )}
           </div>
         </div>
 

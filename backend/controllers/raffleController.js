@@ -13,6 +13,9 @@ const { audit } = require('../utils/audit');
 // definida no painel, e por último as mais novas.
 const DISPLAY_SORT = { featured: -1, displayOrder: 1, sequentialId: -1 };
 
+// Texto que o sistema gravava quando a rifa era criada sem descrição
+const OLD_DEFAULT_DESCRIPTION = 'Rifa emocionante com ótimos prêmios!';
+
 const DEFAULT_PACKAGES = [10, 50, 100, 500];
 
 // Conta, direto nas cotas (fonte da verdade), quantas estão vendidas e
@@ -80,7 +83,8 @@ const formatRaffle = (raffle, req, { includePrivate = false, counts, winner } = 
         formattedId: raffle.getFormattedId(),
         completeId: raffle.getCompleteId(),
         title: raffle.title,
-        description: raffle.description || '',
+        // Frase padrão antiga (rifas criadas sem descrição) não aparece mais no site
+        description: raffle.description && raffle.description !== OLD_DEFAULT_DESCRIPTION ? raffle.description : '',
         pricePerQuota: raffle.pricePerQuota,
         totalQuotas,
         availableQuotas,

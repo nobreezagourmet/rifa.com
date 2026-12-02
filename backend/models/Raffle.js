@@ -28,7 +28,7 @@ const raffleSchema = mongoose.Schema({
     description: {
         type: String,
         trim: true,
-        default: 'Rifa emocionante com ótimos prêmios!'
+        default: ''
     },
     pricePerQuota: {
         type: Number,
