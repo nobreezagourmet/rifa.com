@@ -11,7 +11,7 @@ const sections = [
   },
   {
     title: '2. Participação e Pagamento',
-    text: 'Os números são sorteados automaticamente entre os disponíveis no momento do pedido. A participação é confirmada apenas após o pagamento via Pix, dentro do prazo mostrado na tela de pagamento. Sem pagamento no prazo, a reserva é cancelada automaticamente e os números voltam a ficar disponíveis. Enquanto o Pix não for pago e as vendas estiverem abertas, você pode trocar um número reservado por outro disponível. Pagamentos devolvidos (estorno) cancelam os números correspondentes.',
+    text: 'Os números são sorteados automaticamente entre os disponíveis no momento do pedido. A participação é confirmada apenas após o pagamento via Pix, dentro do prazo mostrado na tela de pagamento. Sem pagamento no prazo, a reserva é cancelada automaticamente e os números voltam a ficar disponíveis. Os números sorteados não podem ser trocados. Pagamentos devolvidos (estorno) cancelam os números correspondentes.',
   },
   {
     title: '3. Entrega do Prêmio',
@@ -26,7 +26,7 @@ const sections = [
 const RulesPage: React.FC<RulesPageProps> = ({ onBack }) => {
   return (
     <div className="bg-white border border-gray-200 rounded-2xl shadow-xl p-8 md:p-12 w-full max-w-2xl mx-auto animate-fade-in mt-10">
-      <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">&larr; Voltar para a rifa</button>
+      <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">Voltar para a rifa</button>
       <div className="text-left text-gray-600 space-y-4">
         <h1 className="text-3xl font-extrabold text-gray-900 mb-6 text-center">Regulamento da Rifa</h1>
         {sections.map((s) => (

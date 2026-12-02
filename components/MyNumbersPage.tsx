@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Purchase, User } from '../types';
 import SpinnerIcon from './icons/SpinnerIcon';
 import { apiRequest, getErrorMessage } from '../services/api';
-import ReservedNumberSwap from './ReservedNumberSwap';
 import PixBox from './PixBox';
 import RaffleService from '../services/raffleService';
 
@@ -78,10 +77,9 @@ interface PurchaseAccordionProps {
   isOpen: boolean;
   onToggle: () => void;
   authToken: string;
-  onPendingSwapped: (raffleId: string, from: string, to: string) => void;
 }
 
-const PurchaseAccordion: React.FC<PurchaseAccordionProps> = ({ purchase, isOpen, onToggle, authToken, onPendingSwapped }) => (
+const PurchaseAccordion: React.FC<PurchaseAccordionProps> = ({ purchase, isOpen, onToggle, authToken }) => (
   <div className={`rounded-xl overflow-hidden border ${purchase.raffleStatus === 'finalizada' ? 'bg-gray-50 border-gray-300' : 'bg-white border-gray-200'}`}>
     <button
       type="button"
@@ -170,16 +168,6 @@ const PurchaseAccordion: React.FC<PurchaseAccordionProps> = ({ purchase, isOpen,
             <div className="mt-3">
               <PendingPix raffleId={purchase.id} authToken={authToken} />
             </div>
-            {purchase.canSwapPending && (
-              <div className="mt-3">
-                <ReservedNumberSwap
-                  raffleId={purchase.id}
-                  reservedNumbers={purchase.pendingNumbers}
-                  authToken={authToken}
-                  onSwapped={(_numbers, from, to) => onPendingSwapped(purchase.id, from, to)}
-                />
-              </div>
-            )}
           </div>
         )}
       </div>
@@ -235,13 +223,6 @@ const MyNumbersPage: React.FC<MyNumbersPageProps> = ({ user, authToken, onNewPur
   const totalConfirmed = purchases.filter((p) => p.raffleStatus !== 'finalizada').reduce((acc, p) => acc + p.quotas, 0);
   const allFinished = purchases.length > 0 && purchases.every((p) => p.raffleStatus === 'finalizada');
 
-  // Troca de número reservado confirmada pelo servidor: atualiza só aquela rifa
-  const handlePendingSwapped = (raffleId: string, from: string, to: string) => {
-    setPurchases((list) => list.map((p) => (p.id === raffleId
-      ? { ...p, pendingNumbers: p.pendingNumbers.map((n) => (n === from ? to : n)).sort() }
-      : p)));
-  };
-
   const renderContent = () => {
     if (isLoading) {
       return <div className="flex justify-center items-center p-10 text-emerald-600"><SpinnerIcon className="animate-spin h-8 w-8" /></div>;
@@ -275,7 +256,6 @@ const MyNumbersPage: React.FC<MyNumbersPageProps> = ({ user, authToken, onNewPur
               isOpen={openId === purchase.id}
               onToggle={() => setOpenId(openId === purchase.id ? null : purchase.id)}
               authToken={authToken}
-              onPendingSwapped={handlePendingSwapped}
             />
           ))}
         </div>

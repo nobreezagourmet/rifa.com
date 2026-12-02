@@ -82,7 +82,7 @@ const ResultsPage: React.FC<ResultsPageProps> = ({ onBack }) => {
 
   return (
     <div className="bg-white border border-gray-200 rounded-2xl shadow-xl p-8 md:p-12 w-full max-w-2xl mx-auto animate-fade-in mt-10">
-      <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">&larr; Voltar para a rifa</button>
+      <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">Voltar para a rifa</button>
       <h1 className="text-3xl font-extrabold text-gray-900 mb-8 text-center">Resultados</h1>
       {renderContent()}
     </div>

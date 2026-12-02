@@ -197,7 +197,7 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
       )}
 
       <button type="button" onClick={onBackToLogin} className="w-full text-gray-500 hover:text-gray-900 transition-colors">
-        ← Voltar para o login
+        Voltar para o login
       </button>
     </div>
   );

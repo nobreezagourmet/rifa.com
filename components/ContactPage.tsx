@@ -335,7 +335,7 @@ const ContactPage: React.FC<ContactPageProps> = ({ user, authToken, onBack }) =>
     if (ticket && mine.some((t) => t.protocol === ticket.protocol)) {
       return (
         <div className="space-y-4">
-          <button type="button" onClick={() => setTicket(null)} className="text-emerald-700 font-medium text-sm">&larr; Todas as mensagens</button>
+          <button type="button" onClick={() => setTicket(null)} className="text-emerald-700 font-medium text-sm">Todas as mensagens</button>
           <Conversation ticket={ticket} onReply={reply} />
         </div>
       );
@@ -359,7 +359,7 @@ const ContactPage: React.FC<ContactPageProps> = ({ user, authToken, onBack }) =>
 
   return (
     <div className="bg-white border border-gray-200 rounded-2xl shadow-xl p-6 md:p-10 w-full max-w-2xl mx-auto animate-fade-in mt-6">
-      <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-4">&larr; Voltar</button>
+      <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-4">Voltar</button>
       <div className="flex items-start gap-3 mb-6">
         <span className="w-11 h-11 shrink-0 rounded-xl bg-gray-100 flex items-center justify-center"><i className="fa-regular fa-envelope text-gray-700 text-lg"></i></span>
         <div>

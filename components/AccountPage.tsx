@@ -209,7 +209,7 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
   return (
     <div className="max-w-xl mx-auto space-y-6 animate-fade-in mt-2">
       <div>
-        <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-4">&larr; Voltar</button>
+        <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-4">Voltar</button>
         <h1 className="text-3xl font-extrabold text-gray-900">Minha conta</h1>
         <p className="text-gray-500 mt-1">Confira e atualize seus dados. Eles são usados para gerar o PIX e falar com você sobre os sorteios.</p>
       </div>

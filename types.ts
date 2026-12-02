@@ -90,8 +90,6 @@ export interface Purchase {
   numbers: string[];
   pendingNumbers: string[];
   date: string;
-  // Rifa com vendas abertas: o cliente pode trocar números reservados (não pagos)
-  canSwapPending?: boolean;
   // Número sorteado da rifa (null enquanto não houver sorteio)
   winningNumber?: string | null;
   // ativa | encerrada (vendas fechadas, aguardando sorteio) | finalizada (sorteada)

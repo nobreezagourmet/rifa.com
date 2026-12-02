@@ -251,7 +251,7 @@ const AuthPage: React.FC<AuthPageProps> = ({ initialMode = AuthMode.REGISTER, on
         </div>
 
         <button type="button" onClick={onBack} className="w-full text-gray-500 hover:text-gray-900 transition-colors">
-          ← Voltar
+          Voltar
         </button>
       </div>
     </div>

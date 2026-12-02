@@ -22,8 +22,6 @@ services:
         generateValue: true  # o Render gera um segredo aleatório forte
       - key: TOTP_ENCRYPTION_KEY
         generateValue: true  # chave do 2FA separada do JWT_SECRET (2FA antigo continua funcionando)
-      - key: MAX_SWAPS_PER_ORDER
-        value: "10"
       - key: MONGO_URI
         sync: false
       - key: CORS_ORIGINS

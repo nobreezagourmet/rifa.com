@@ -210,7 +210,6 @@ const limits = {
     recoveryReset: rateLimit({ name: 'recuperacao-codigo', windowMs: 15 * MIN, max: 20, message: 'Muitas tentativas de código.' }),
     // Área do cliente: alterar dados e senha
     account: rateLimit({ name: 'minha-conta', windowMs: 15 * MIN, max: 20, message: 'Muitas alterações de conta em pouco tempo.' }),
-    swap: rateLimit({ name: 'troca', windowMs: 10 * MIN, max: 30, message: 'Muitas tentativas de troca de número.' }),
     // Ativar/desativar 2FA (exige senha): impede adivinhar a senha por aqui
     twoFactor: rateLimit({ name: '2fa', windowMs: 15 * MIN, max: 10, message: 'Muitas tentativas na verificação em duas etapas.' }),
     // Limite geral da API (por IP): só memória — é alto volume e não protege segredo nenhum

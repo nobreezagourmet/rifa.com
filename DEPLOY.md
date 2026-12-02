@@ -154,7 +154,6 @@ Aparecem no fim do site, acima do copyright.
 - [ ] Criar uma rifa de teste (R$ 0,01, 10 cotas) e ativar
 - [ ] No site: cadastrar (o CAPTCHA aparece), comprar 1 cota, pagar o PIX de R$ 0,01
 - [ ] Em até 1 min a cota aparece como paga em "Meus números" e no painel
-- [ ] Antes de pagar outro PIX de teste: trocar um número reservado ("Quer outro número?") funciona
 - [ ] Estornar o PIX de teste no painel da AlphaHub → a cota volta a ficar disponível
 - [ ] Enviar uma dúvida pelo "Fale conosco", responder no painel e conferir a resposta no site
 - [ ] Excluir/desativar a rifa de teste

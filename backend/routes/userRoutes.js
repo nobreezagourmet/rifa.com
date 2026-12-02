@@ -4,7 +4,7 @@ const {
     authUser, registerUser, logoutUser, getMyProfile, updateMyProfile, changeMyPassword,
     getRecoveryOptions, requestRecovery, resetPasswordWithCode, confirmEmailChange, cancelEmailChange,
 } = require('../controllers/userController');
-const { getMyNumbers, swapReservedNumber } = require('../controllers/userQuotaController');
+const { getMyNumbers } = require('../controllers/userQuotaController');
 const { protect } = require('../middleware/authMiddleware');
 const { limits } = require('../middleware/security');
 
@@ -24,7 +24,5 @@ router.put('/me/password', limits.account, protect, changeMyPassword);
 // Troca de e-mail: confirmar com o código enviado ao e-mail novo, ou cancelar
 router.post('/me/email/confirm', limits.account, protect, confirmEmailChange);
 router.delete('/me/email/pending', protect, cancelEmailChange);
-// Troca de número reservado (PIX ainda não pago) por outro disponível
-router.post('/my-numbers/swap', limits.swap, protect, swapReservedNumber);
 
 module.exports = router;

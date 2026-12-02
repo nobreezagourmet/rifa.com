@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import SpinnerIcon from './icons/SpinnerIcon';
 import { apiRequest, getErrorMessage, ApiError } from '../services/api';
 import RaffleService from '../services/raffleService';
-import ReservedNumberSwap from './ReservedNumberSwap';
 import PixBox from './PixBox';
 import { formatCpf, isValidCpf } from '../utils/formatters';
 
@@ -224,17 +223,11 @@ const PaymentPage: React.FC<PaymentPageProps> = ({
             Reservamos <span className="font-semibold text-gray-900">{order.reservedQuotaNumbers.length}</span> número(s) para você.
             Eles serão confirmados assim que o pagamento for compensado.
           </p>
-          <div className="max-h-28 overflow-y-auto flex flex-wrap gap-2 mb-3">
+          <div className="max-h-28 overflow-y-auto flex flex-wrap gap-2">
             {order.reservedQuotaNumbers.map((n) => (
               <span key={n} className="bg-white border border-gray-200 text-gray-700 px-2 py-1 rounded text-xs font-mono">{n}</span>
             ))}
           </div>
-          <ReservedNumberSwap
-            raffleId={raffleId}
-            reservedNumbers={order.reservedQuotaNumbers}
-            authToken={authToken}
-            onSwapped={(numbers) => setOrder((prev) => (prev ? { ...prev, reservedQuotaNumbers: numbers } : prev))}
-          />
         </div>
 
         <p className="text-sm text-gray-500 mb-4 flex items-center justify-center gap-2">
@@ -257,7 +250,7 @@ const PaymentPage: React.FC<PaymentPageProps> = ({
   return (
     <div className="bg-white border border-gray-200 rounded-2xl shadow-xl p-8 md:p-12 w-full max-w-md mx-auto animate-fade-in mt-10">
       {status !== 'CREATING' && status !== 'PAID' && (
-        <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">&larr; Voltar</button>
+        <button type="button" onClick={onBack} className="text-emerald-700 hover:text-emerald-800 font-medium mb-6">Voltar</button>
       )}
       {renderContent()}
     </div>
