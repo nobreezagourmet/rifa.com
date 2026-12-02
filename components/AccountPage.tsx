@@ -44,6 +44,11 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<Feedback>(null);
 
+  // Confirmação do e-mail novo (código enviado para ele)
+  const [emailCode, setEmailCode] = useState('');
+  const [confirmingEmail, setConfirmingEmail] = useState(false);
+  const [emailFeedback, setEmailFeedback] = useState<Feedback>(null);
+
   // Formulário de senha
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -115,11 +120,58 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
       });
       fillForm(res.data);
       onProfileUpdated({ name: res.data.name, email: res.data.email });
-      setProfileFeedback({ type: 'ok', text: res.message === 'Nada foi alterado' ? 'Nenhuma alteração para salvar.' : 'Dados atualizados com sucesso.' });
+      if (res.data.pendingEmail) {
+        // A troca de e-mail só vale depois do código: o aviso fica na caixa de confirmação
+        setEmailCode('');
+        setEmailFeedback({ type: 'ok', text: res.message });
+        setProfileFeedback(null);
+      } else {
+        setProfileFeedback({ type: 'ok', text: res.message === 'Nada foi alterado' ? 'Nenhuma alteração para salvar.' : 'Dados atualizados com sucesso.' });
+      }
     } catch (err) {
       setProfileFeedback({ type: 'error', text: getErrorMessage(err, 'Não foi possível salvar seus dados.') });
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const confirmEmail = async (e: FormEvent) => {
+    e.preventDefault();
+    setEmailFeedback(null);
+    if (emailCode.replace(/\D/g, '').length !== 6) {
+      return setEmailFeedback({ type: 'error', text: 'Digite o código de 6 dígitos enviado ao novo e-mail.' });
+    }
+    setConfirmingEmail(true);
+    try {
+      const res = await apiRequest<{ success: boolean; message: string; data: UserProfile }>('/auth/me/email/confirm', {
+        method: 'POST',
+        token: authToken,
+        body: { code: emailCode },
+      });
+      fillForm(res.data);
+      onProfileUpdated({ name: res.data.name, email: res.data.email });
+      setEmailCode('');
+      setEmailFeedback(null);
+      setProfileFeedback({ type: 'ok', text: res.message });
+    } catch (err) {
+      setEmailFeedback({ type: 'error', text: getErrorMessage(err, 'Não foi possível confirmar o e-mail.') });
+    } finally {
+      setConfirmingEmail(false);
+    }
+  };
+
+  const cancelEmail = async () => {
+    setEmailFeedback(null);
+    try {
+      const res = await apiRequest<{ success: boolean; message: string; data: UserProfile }>('/auth/me/email/pending', {
+        method: 'DELETE',
+        token: authToken,
+      });
+      fillForm(res.data);
+      setEmailCode('');
+      setProfileFeedback({ type: 'ok', text: res.message });
+    } catch (err) {
+      setEmailFeedback({ type: 'error', text: getErrorMessage(err, 'Não foi possível cancelar.') });
     }
   };
 
@@ -175,6 +227,9 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
 
         <InputField id="acc-email" label="E-mail (usado para entrar)" type="email" autoComplete="email"
           value={email} onChange={(e) => setEmail(e.target.value)} required />
+        {emailChanged && !profile.pendingEmail && (
+          <p className="text-xs text-gray-500 -mt-2">Vamos enviar um código para o novo e-mail. A troca só vale depois que você digitar esse código.</p>
+        )}
 
         {editCpf ? (
           <div>
@@ -213,6 +268,26 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
           {savingProfile ? <><SpinnerIcon className="w-5 h-5 mr-2 animate-spin" />Salvando...</> : 'Salvar dados'}
         </button>
       </form>
+
+      {profile.pendingEmail && (
+        <form onSubmit={confirmEmail} className={`${sectionClass} space-y-4 border-emerald-300 ring-2 ring-emerald-100`} noValidate>
+          <h2 className="text-xl font-bold text-gray-900">Confirme o novo e-mail</h2>
+          <p className="text-sm text-gray-600">
+            Enviamos um código de 6 dígitos para <span className="font-semibold text-gray-900 break-all">{profile.pendingEmail}</span>.
+            Enquanto não confirmar, você continua entrando com <span className="font-semibold break-all">{profile.email}</span>.
+            Não chegou? Confira o spam.
+          </p>
+          <InputField id="acc-email-code" label="Código de 6 dígitos" type="text" inputMode="numeric" autoComplete="one-time-code"
+            maxLength={6} value={emailCode} onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, ''))} />
+          <FeedbackBox feedback={emailFeedback} />
+          <button type="submit" disabled={confirmingEmail} className={submitClass}>
+            {confirmingEmail ? <><SpinnerIcon className="w-5 h-5 mr-2 animate-spin" />Confirmando...</> : 'Confirmar novo e-mail'}
+          </button>
+          <button type="button" onClick={cancelEmail} className="w-full text-sm text-gray-500 hover:text-gray-800">
+            Cancelar a troca de e-mail
+          </button>
+        </form>
+      )}
 
       <form onSubmit={savePassword} className={`${sectionClass} space-y-4`} noValidate>
         <h2 className="text-xl font-bold text-gray-900">Alterar senha</h2>

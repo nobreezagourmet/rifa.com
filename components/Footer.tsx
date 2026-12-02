@@ -9,7 +9,18 @@ interface FooterProps {
 
 // Os atalhos (meus números, regulamento, resultados) ficam na barra fixa do
 // rodapé da tela (BottomNav); aqui ficam o atendimento e os avisos.
+// Agrupa as logos pelo título, na ordem em que cada grupo apareceu pela 1ª vez
+const groupLogos = (logos: FooterLogo[]): [string, FooterLogo[]][] => {
+  const map = new Map<string, FooterLogo[]>();
+  logos.forEach((logo) => {
+    const key = (logo.group || '').trim();
+    map.set(key, [...(map.get(key) || []), logo]);
+  });
+  return [...map.entries()];
+};
+
 const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
+  const groups = groupLogos(logos);
   return (
     <footer className="w-full max-w-4xl mx-auto mt-6 pb-4 space-y-4">
       {/* Atendimento */}
@@ -39,18 +50,34 @@ const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
           confirmada após o pagamento via PIX. A origem de cada resultado e o horário de encerramento das vendas
           ficam publicados na página de resultados. Imagens meramente ilustrativas. Antes de participar, leia o regulamento.
         </p>
-        {/* Logos do rodapé (enviadas no painel → Configurações) */}
-        {logos.length > 0 && (
-          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-4 pt-4 border-t border-gray-100">
-            {logos.map((logo) => (
-              <img
-                key={logo.id}
-                src={logo.url}
-                alt={logo.name || 'Logo'}
-                title={logo.name || undefined}
-                loading="lazy"
-                className="h-10 w-auto max-w-[120px] object-contain"
-              />
+        {/* Logos/selos do rodapé (painel → Configurações), separados por grupo */}
+        {groups.length > 0 && (
+          <div className="flex flex-wrap items-start justify-center gap-x-12 gap-y-6 pt-5 border-t border-gray-100">
+            {groups.map(([title, items]) => (
+              <div key={title || '_'} className="flex flex-col items-center gap-3">
+                {title && <p className="text-sm text-gray-500">{title}</p>}
+                <div className="flex flex-wrap items-center justify-center gap-4">
+                  {items.map((logo) => {
+                    const img = (
+                      <img
+                        src={logo.url}
+                        alt={logo.name || 'Logo'}
+                        title={logo.name || undefined}
+                        loading="lazy"
+                        className="h-14 w-auto max-w-[140px] object-contain"
+                      />
+                    );
+                    // Selo com link de verificação: abre a página oficial em outra aba
+                    return logo.link ? (
+                      <a key={logo.id} href={logo.link} target="_blank" rel="noopener noreferrer nofollow" aria-label={logo.name || 'Verificar selo'}>
+                        {img}
+                      </a>
+                    ) : (
+                      <span key={logo.id}>{img}</span>
+                    );
+                  })}
+                </div>
+              </div>
             ))}
           </div>
         )}

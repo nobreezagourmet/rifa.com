@@ -31,6 +31,10 @@ export interface FooterLogo {
   id: string;
   name: string;
   url: string;
+  // Título do grupo no rodapé (ex.: "Certificado", "Segurança")
+  group?: string;
+  // Link de verificação do selo (https)
+  link?: string;
 }
 
 export interface SiteSettings {
@@ -69,6 +73,8 @@ export interface UserProfile {
   phone: string;
   cpf: string | null;
   hasCpf: boolean;
+  // Troca de e-mail esperando o código enviado ao e-mail novo
+  pendingEmail?: string | null;
 }
 
 // Resposta da sessão (login/cadastro)

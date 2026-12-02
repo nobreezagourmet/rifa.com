@@ -99,7 +99,11 @@ Como funciona:
 No login, "Esqueci minha senha" deixa o cliente escolher onde receber um código de 6 dígitos:
 no **e-mail** ou no **WhatsApp** (telefone) do cadastro. O código vale 15 minutos, aceita 5
 tentativas e só pode ser usado uma vez. Trocar a senha derruba as sessões antigas.
-Contas de **admin** não recuperam pelo site: use `npm run create-admin -- <email>`.
+Contas de **admin** só recuperam pelo site com o **2FA ligado**, e depois ainda precisam do código do
+autenticador para entrar (o e-mail sozinho nunca dá acesso ao painel). Admin sem 2FA: `npm run create-admin -- <email>`.
+
+**Troca de e-mail** (Minha conta): pede a senha atual e envia um código para o e-mail **novo**; a troca só
+vale depois de digitar o código (15 min, 5 tentativas). O e-mail antigo recebe um aviso da troca.
 
 - **E-mail (SMTP)**: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`.
   Com Gmail: `smtp.gmail.com`, porta `465`, e uma **senha de app** (Conta Google → Segurança →
@@ -118,7 +122,9 @@ vez; tirar o destaque devolve à lista). As setas **↑ ↓** definem a ordem da
 Sem principal escolhida, a rifa mais nova aparece no topo. Ao sortear, a rifa deixa de ser a principal.
 No site, só uma rifa fica aberta (grande) por vez: tocar em outra abre ela e fecha a anterior.
 
-**Logos do rodapé**: painel → **Configurações** → "Logos do rodapé" (até 12, com nome opcional).
+**Logos do rodapé**: painel → **Configurações** → "Logos do rodapé" (até 12). Cada logo pode ter nome,
+**grupo** (título no site, ex.: "Certificado", "Segurança") e **link de verificação** (https). Selos de
+certificação (Reclame Aqui, Site Blindado, ebit...) só podem ser usados se a empresa tiver o selo de verdade.
 Aparecem no fim do site, acima do copyright.
 
 ## 4.5. Sorteio (procedimento obrigatório)

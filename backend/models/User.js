@@ -135,6 +135,33 @@ const userSchema = mongoose.Schema({
         default: null,
         select: false
     },
+    // Troca de e-mail aguardando confirmação: o código vai para o e-mail NOVO e
+    // a troca só vale depois de confirmada (só o HASH do código fica salvo).
+    pendingEmail: {
+        type: String,
+        default: null,
+        select: false
+    },
+    pendingEmailCodeHash: {
+        type: String,
+        default: null,
+        select: false
+    },
+    pendingEmailExpires: {
+        type: Date,
+        default: null,
+        select: false
+    },
+    pendingEmailAttempts: {
+        type: Number,
+        default: 0,
+        select: false
+    },
+    pendingEmailSentAt: {
+        type: Date,
+        default: null,
+        select: false
+    },
     // Verificação em duas etapas (admins). O segredo fica criptografado e nunca
     // sai do banco em consultas comuns (select: false).
     totpEnabled: {

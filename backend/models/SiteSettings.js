@@ -10,6 +10,10 @@ const siteSettingsSchema = mongoose.Schema({
         type: [{
             fileName: { type: String, required: true },
             name: { type: String, default: '' },
+            // Título do grupo no rodapé (ex.: "Certificado", "Segurança")
+            group: { type: String, default: '' },
+            // Link de verificação do selo (https), aberto ao clicar
+            link: { type: String, default: '' },
         }],
         default: [],
     },

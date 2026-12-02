@@ -224,7 +224,18 @@ const profilePayload = (user) => ({
     phone: user.phone,
     cpf: maskCpf(user.cpf),
     hasCpf: Boolean(user.cpf),
+    // Troca de e-mail esperando o código (só enquanto o código vale)
+    pendingEmail: user.pendingEmail && user.pendingEmailExpires && user.pendingEmailExpires > new Date() ? user.pendingEmail : null,
 });
+
+// Troca de e-mail: código de 6 dígitos enviado ao e-mail NOVO
+const EMAIL_CHANGE_MINUTES = 15;
+const EMAIL_CHANGE_MAX_ATTEMPTS = 5;
+const EMAIL_CHANGE_RESEND_SECONDS = 60;
+// HMAC ligado à conta E ao e-mail pedido: o código não serve para outro e-mail
+const hashEmailChangeCode = (userId, email, code) => crypto.createHmac('sha256', process.env.JWT_SECRET)
+    .update(`email-change:${userId}:${email}:${code}`).digest('hex');
+const PROFILE_SELECT = '+cpf +pendingEmail +pendingEmailExpires';
 
 // Confere a senha atual em ações sensíveis, com o mesmo bloqueio por
 // excesso de erros do login (não dá para descobrir a senha por aqui).
@@ -251,7 +262,7 @@ const confirmCurrentPassword = async (user, password, res) => {
 // @route   GET /api/auth/me
 // @access  Private
 const getMyProfile = asyncHandler(async (req, res) => {
-    const user = await User.findById(req.user._id).select('+cpf');
+    const user = await User.findById(req.user._id).select(PROFILE_SELECT);
     if (!user) {
         res.status(404);
         throw new Error('Conta não encontrada');
@@ -260,11 +271,13 @@ const getMyProfile = asyncHandler(async (req, res) => {
 });
 
 // @desc    Atualiza os dados do cliente. Nome e telefone: direto.
-//          E-mail (é o login) e CPF (vai no PIX): pedem a senha atual.
+//          CPF (vai no PIX): pede a senha atual.
+//          E-mail (é o login): pede a senha atual E um código enviado ao e-mail
+//          novo; só troca depois de confirmado (POST /api/auth/me/email/confirm).
 // @route   PUT /api/auth/me
 // @access  Private
 const updateMyProfile = asyncHandler(async (req, res) => {
-    const user = await User.findById(req.user._id).select('+cpf +password');
+    const user = await User.findById(req.user._id).select(`${PROFILE_SELECT} +password +pendingEmailSentAt`);
     if (!user) {
         res.status(404);
         throw new Error('Conta não encontrada');
@@ -317,8 +330,101 @@ const updateMyProfile = asyncHandler(async (req, res) => {
         throw new Error('Este e-mail não pode ser usado. Escolha outro.');
     }
 
-    const before = { email: user.email };
+    // E-mail novo: não troca agora. Manda um código para ele e guarda a troca
+    // como pendente (confirma que o e-mail existe e é mesmo do cliente).
+    const newEmail = changes.email;
+    delete changes.email;
+    let emailMessage = '';
+    if (newEmail) {
+        const recentlySent = user.pendingEmail === newEmail && user.pendingEmailSentAt
+            && Date.now() - user.pendingEmailSentAt.getTime() < EMAIL_CHANGE_RESEND_SECONDS * 1000
+            && user.pendingEmailExpires > new Date();
+        if (!recentlySent) {
+            if (!notify.availableChannels().email) {
+                res.status(503);
+                throw new Error('A troca de e-mail está indisponível no momento. Tente mais tarde.');
+            }
+            const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+            try {
+                await notify.sendEmailChangeCode({ to: newEmail, name: user.name, code, minutes: EMAIL_CHANGE_MINUTES });
+            } catch (error) {
+                console.error(`[troca de e-mail] falha ao enviar o código para ${maskEmail(newEmail)}: ${error.message}`);
+                res.status(502);
+                throw new Error('Não foi possível enviar o código para o novo e-mail. Confira o endereço e tente de novo.');
+            }
+            Object.assign(user, {
+                pendingEmail: newEmail,
+                pendingEmailCodeHash: hashEmailChangeCode(user._id, newEmail, code),
+                pendingEmailExpires: new Date(Date.now() + EMAIL_CHANGE_MINUTES * 60 * 1000),
+                pendingEmailAttempts: 0,
+                pendingEmailSentAt: new Date(),
+            });
+        }
+        emailMessage = `Enviamos um código de 6 dígitos para ${newEmail}. Digite-o abaixo para confirmar a troca do e-mail.`;
+    }
+
     Object.assign(user, changes);
+    await user.save();
+
+    const changed = Object.keys(changes);
+    if (user.isAdmin && changed.length) {
+        audit('perfil_alterado', { user, req, status: 200, detail: `campos: ${changed.join(', ')}` });
+    }
+    const message = emailMessage
+        ? (changed.length ? `Dados atualizados. ${emailMessage}` : emailMessage)
+        : 'Dados atualizados';
+    res.json({ success: true, message, data: profilePayload(user) });
+});
+
+// @desc    Confirma a troca de e-mail com o código enviado ao e-mail novo
+// @route   POST /api/auth/me/email/confirm   body: { code }
+// @access  Private
+const confirmEmailChange = asyncHandler(async (req, res) => {
+    const user = await User.findById(req.user._id)
+        .select(`${PROFILE_SELECT} +pendingEmailCodeHash +pendingEmailAttempts`);
+    if (!user) {
+        res.status(404);
+        throw new Error('Conta não encontrada');
+    }
+    const code = typeof req.body.code === 'string' ? req.body.code.replace(/\D/g, '') : '';
+    const invalid = 'Código inválido ou expirado. Peça a troca de e-mail de novo.';
+
+    if (!user.pendingEmail || !user.pendingEmailCodeHash || !user.pendingEmailExpires || user.pendingEmailExpires < new Date()
+        || user.pendingEmailAttempts >= EMAIL_CHANGE_MAX_ATTEMPTS) {
+        res.status(400);
+        throw new Error(invalid);
+    }
+    if (code.length !== 6) {
+        res.status(400);
+        throw new Error('Digite o código de 6 dígitos enviado ao novo e-mail');
+    }
+
+    const expected = Buffer.from(user.pendingEmailCodeHash);
+    const received = Buffer.from(hashEmailChangeCode(user._id, user.pendingEmail, code));
+    if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
+        const updated = await User.findOneAndUpdate({ _id: user._id }, { $inc: { pendingEmailAttempts: 1 } }, { new: true })
+            .select('+pendingEmailAttempts');
+        const left = EMAIL_CHANGE_MAX_ATTEMPTS - (updated ? updated.pendingEmailAttempts : EMAIL_CHANGE_MAX_ATTEMPTS);
+        res.status(400);
+        throw new Error(left > 0 ? `Código incorreto. Você ainda tem ${left} tentativa(s).` : invalid);
+    }
+
+    // Alguém pode ter se cadastrado com esse e-mail enquanto o código estava pendente
+    const newEmail = user.pendingEmail;
+    if (await User.exists({ email: newEmail, _id: { $ne: user._id } })) {
+        res.status(400);
+        throw new Error('Este e-mail não pode ser usado. Escolha outro.');
+    }
+
+    const oldEmail = user.email;
+    Object.assign(user, {
+        email: newEmail,
+        pendingEmail: null,
+        pendingEmailCodeHash: null,
+        pendingEmailExpires: null,
+        pendingEmailAttempts: 0,
+        pendingEmailSentAt: null,
+    });
     try {
         await user.save();
     } catch (error) {
@@ -329,11 +435,23 @@ const updateMyProfile = asyncHandler(async (req, res) => {
         throw error;
     }
 
-    const changed = Object.keys(changes).join(', ');
-    if (user.isAdmin || changes.email) {
-        audit('perfil_alterado', { user, req, status: 200, detail: `campos: ${changed}${changes.email ? ` (e-mail antigo ${maskEmail(before.email)})` : ''}` });
-    }
-    res.json({ success: true, message: 'Dados atualizados', data: profilePayload(user) });
+    audit('email_alterado', { user, req, status: 200, detail: `${maskEmail(oldEmail)} → ${maskEmail(newEmail)} (confirmado por código)` });
+    // Aviso para o e-mail antigo (se a troca não foi do dono, ele fica sabendo)
+    notify.sendEmailChangedNotice({ to: oldEmail, name: user.name, newEmail })
+        .catch((error) => console.error(`[troca de e-mail] falha ao avisar o e-mail antigo ${maskEmail(oldEmail)}: ${error.message}`));
+
+    res.json({ success: true, message: 'E-mail confirmado e alterado! Use o novo e-mail para entrar.', data: profilePayload(user) });
+});
+
+// @desc    Cancela a troca de e-mail pendente
+// @route   DELETE /api/auth/me/email/pending
+// @access  Private
+const cancelEmailChange = asyncHandler(async (req, res) => {
+    await User.updateOne({ _id: req.user._id }, {
+        $set: { pendingEmail: null, pendingEmailCodeHash: null, pendingEmailExpires: null, pendingEmailAttempts: 0, pendingEmailSentAt: null },
+    });
+    const user = await User.findById(req.user._id).select(PROFILE_SELECT);
+    res.json({ success: true, message: 'Troca de e-mail cancelada', data: profilePayload(user) });
 });
 
 // @desc    Troca a senha do cliente logado. Os logins em outros aparelhos
@@ -415,9 +533,10 @@ const requestRecovery = asyncHandler(async (req, res) => {
     }
 
     const user = await User.findOne({ email }).select('+resetCodeSentAt');
-    // Admin não recupera pelo site (a senha dele se redefine com npm run create-admin,
-    // e assim e-mail/WhatsApp não servem de atalho para passar pelo 2FA).
-    const eligible = user && !user.isAdmin && user.status !== 'suspended'
+    // Admin só recupera pelo site se tiver 2FA ligado: depois de trocar a senha
+    // ele ainda precisa do código do autenticador para entrar, então quem tomar
+    // o e-mail do admin não chega ao painel. Admin sem 2FA: npm run create-admin.
+    const eligible = user && (!user.isAdmin || user.totpEnabled) && user.status !== 'suspended'
         && !(user.resetCodeSentAt && Date.now() - user.resetCodeSentAt.getTime() < RESET_RESEND_SECONDS * 1000);
 
     if (eligible) {
@@ -434,8 +553,8 @@ const requestRecovery = asyncHandler(async (req, res) => {
         notify.sendRecoveryCode({ channel, user, code, minutes: RESET_MINUTES })
             .then(() => console.log(`[recuperação] código enviado por ${channel} para ${maskEmail(user.email)}`))
             .catch((error) => console.error(`[recuperação] falha ao enviar por ${channel} para ${maskEmail(user.email)}: ${error.message}`));
-    } else if (user && user.isAdmin) {
-        console.warn(`[recuperação] pedido para conta de admin ${maskEmail(email)} ignorado (use npm run create-admin)`);
+    } else if (user && user.isAdmin && !user.totpEnabled) {
+        console.warn(`[recuperação] pedido para conta de admin SEM 2FA ${maskEmail(email)} ignorado (ative o 2FA no painel ou use npm run create-admin)`);
     }
 
     res.json({ success: true, message: RECOVERY_SENT });
@@ -455,7 +574,7 @@ const resetPasswordWithCode = asyncHandler(async (req, res) => {
     }
 
     const user = await User.findOne({ email }).select('+password +resetCodeHash +resetCodeExpires +resetCodeAttempts');
-    if (!user || user.isAdmin || !user.resetCodeHash || !user.resetCodeExpires || user.resetCodeExpires < new Date()
+    if (!user || (user.isAdmin && !user.totpEnabled) || !user.resetCodeHash || !user.resetCodeExpires || user.resetCodeExpires < new Date()
         || user.resetCodeAttempts >= RESET_MAX_ATTEMPTS) {
         res.status(400);
         throw new Error(RESET_INVALID);
@@ -493,6 +612,10 @@ const resetPasswordWithCode = asyncHandler(async (req, res) => {
     await accountLock.success(user.email);
     audit('senha_recuperada', { user, req, status: 200, detail: 'código de recuperação' });
 
+    // Admin NÃO entra direto: precisa fazer login com a senha nova + código do 2FA
+    if (user.isAdmin) {
+        return res.json({ success: true, needsLogin: true, message: 'Senha alterada! Entre com a nova senha e o código do aplicativo autenticador.' });
+    }
     res.json({ success: true, message: 'Senha alterada! Você já está conectado.', data: userPayload(user) });
 });
 
@@ -508,5 +631,5 @@ const logoutUser = asyncHandler(async (req, res) => {
 
 module.exports = {
     authUser, registerUser, logoutUser, getMyProfile, updateMyProfile, changeMyPassword,
-    getRecoveryOptions, requestRecovery, resetPasswordWithCode,
+    getRecoveryOptions, requestRecovery, resetPasswordWithCode, confirmEmailChange, cancelEmailChange,
 };

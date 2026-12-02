@@ -20,7 +20,8 @@ const CHANNELS: { id: Channel; icon: string; title: string; text: string }[] = [
 
 // "Esqueci minha senha": 1) e-mail + onde receber o código  2) código + senha nova
 const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBackToLogin, onAuthSuccess }) => {
-  const [step, setStep] = useState<'request' | 'reset'>('request');
+  // done = senha trocada numa conta de admin (precisa entrar com o 2FA)
+  const [step, setStep] = useState<'request' | 'reset' | 'done'>('request');
   const [email, setEmail] = useState(initialEmail);
   const [channel, setChannel] = useState<Channel>('email');
   // Até o servidor responder, só o e-mail (o WhatsApp aparece quando estiver configurado)
@@ -78,10 +79,16 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
 
     setLoading(true);
     try {
-      const res = await apiRequest<{ success: boolean; data: AuthData }>('/auth/recovery/reset', {
+      const res = await apiRequest<{ success: boolean; message: string; data?: AuthData; needsLogin?: boolean }>('/auth/recovery/reset', {
         method: 'POST',
         body: { email: email.trim(), code, newPassword },
       });
+      // Conta de admin: não entra direto (falta o código do autenticador)
+      if (res.needsLogin || !res.data) {
+        setInfo(res.message);
+        setStep('done');
+        return;
+      }
       const { token, ...user } = res.data;
       onAuthSuccess(user, token);
     } catch (err) {
@@ -101,11 +108,19 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
       <div className="text-center">
         <h2 className="text-3xl font-extrabold text-gray-900 mb-2">Recuperar conta</h2>
         <p className="text-gray-500">
-          {step === 'request' ? 'Informe o e-mail da sua conta para receber um código.' : 'Digite o código recebido e crie uma senha nova.'}
+          {step === 'request' ? 'Informe o e-mail da sua conta para receber um código.'
+            : step === 'reset' ? 'Digite o código recebido e crie uma senha nova.' : 'Pronto!'}
         </p>
       </div>
 
-      {step === 'request' ? (
+      {step === 'done' ? (
+        <div className="space-y-4">
+          <div role="status" className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-sm">{info}</div>
+          <button type="button" onClick={onBackToLogin} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3 rounded-xl font-bold transition-colors">
+            Ir para o login
+          </button>
+        </div>
+      ) : step === 'request' ? (
         <form onSubmit={requestCode} className="space-y-4" noValidate>
           <InputField id="rec-email" label="E-mail da conta" type="email" autoComplete="email"
             value={email} onChange={(e) => setEmail(e.target.value)} required />

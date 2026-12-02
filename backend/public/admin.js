@@ -534,9 +534,13 @@ function renderFooterLogos(logos) {
                     <img src="${escapeHtml(l.url)}" alt="${escapeHtml(l.name || 'Logo')}" class="max-h-full max-w-full object-contain">
                 </div>
                 <p class="text-xs text-gray-600 truncate" title="${escapeHtml(l.name)}">${escapeHtml(l.name || 'Sem nome')}</p>
+                <p class="text-[11px] text-gray-400 truncate">${l.group ? `<i class="fas fa-layer-group mr-1"></i>${escapeHtml(l.group)}` : 'Sem grupo'}${l.link ? ' · <i class="fas fa-link"></i>' : ''}</p>
                 <button type="button" data-action="remove-footer-logo" data-id="${escapeHtml(l.id)}" class="text-xs bg-gray-100 hover:bg-red-50 hover:text-red-700 text-gray-700 py-1 rounded"><i class="fas fa-trash mr-1"></i>Remover</button>
             </div>`).join('')
         : '<p class="col-span-full text-sm text-gray-400">Nenhuma logo no rodapé ainda.</p>';
+    // Sugere os grupos já usados (para não criar "Segurança" e "Seguranca" separados)
+    const groups = [...new Set(logos.map((l) => l.group).filter(Boolean))];
+    $('footerLogoGroups').innerHTML = groups.map((g) => `<option value="${escapeHtml(g)}"></option>`).join('');
 }
 
 $('footerLogoAddBtn').addEventListener('click', async (e) => {
@@ -546,11 +550,15 @@ $('footerLogoAddBtn').addEventListener('click', async (e) => {
     const form = new FormData();
     form.append('image', file);
     form.append('name', $('footerLogoName').value.trim());
+    form.append('group', $('footerLogoGroup').value.trim());
+    form.append('link', $('footerLogoLink').value.trim());
     btn.disabled = true;
     try {
         const data = await api('/api/admin/settings/footer-logos', { method: 'POST', body: form, isForm: true });
         $('footerLogoFile').value = '';
         $('footerLogoName').value = '';
+        $('footerLogoLink').value = '';
+        // O grupo fica preenchido: facilita enviar vários selos do mesmo grupo
         renderFooterLogos(data.data.footerLogos);
         showStatus('footerLogosStatus', data.message, 'success');
     } catch (error) {

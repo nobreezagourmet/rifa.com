@@ -15,6 +15,8 @@ const format = (doc, req) => ({
     footerLogos: (doc.footerLogos || []).map((l) => ({
         id: l.fileName,
         name: l.name || '',
+        group: l.group || '',
+        link: l.link || '',
         url: toPublicUrl(req, `/uploads/${l.fileName}`),
     })),
     updatedAt: doc.updatedAt || null,
@@ -84,9 +86,23 @@ const addFooterLogo = asyncHandler(async (req, res) => {
         res.status(400);
         throw new Error(`O rodapé aceita até ${MAX_FOOTER_LOGOS} logos. Remova uma antes de enviar outra.`);
     }
-    // Nome = texto alternativo da imagem (acessibilidade); sem < > para não virar HTML
-    const name = typeof req.body.name === 'string' ? req.body.name.replace(/[<>]/g, '').trim().slice(0, 60) : '';
-    doc.footerLogos.push({ fileName: req.file.filename, name });
+    // Textos sem < > (não viram HTML). Nome = texto alternativo da imagem.
+    const clean = (v, max) => (typeof v === 'string' ? v.replace(/[<>]/g, '').trim().slice(0, max) : '');
+    const name = clean(req.body.name, 60);
+    const group = clean(req.body.group, 40);
+    // Link de verificação do selo: só https (nada de javascript: ou http sem criptografia)
+    let link = clean(req.body.link, 300);
+    if (link) {
+        let parsed = null;
+        try { parsed = new URL(link); } catch { /* inválido */ }
+        if (!parsed || parsed.protocol !== 'https:') {
+            await deleteImage(req.file.filename);
+            res.status(400);
+            throw new Error('O link precisa começar com https:// (ex.: a página de verificação do selo)');
+        }
+        link = parsed.href;
+    }
+    doc.footerLogos.push({ fileName: req.file.filename, name, group, link });
     await doc.save();
     res.json({ success: true, message: 'Logo adicionada ao rodapé', data: format(doc, req) });
 });

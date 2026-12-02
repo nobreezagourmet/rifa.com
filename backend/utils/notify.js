@@ -127,4 +127,37 @@ const sendRecoveryCode = async ({ channel, user, code, minutes }) => {
     });
 };
 
-module.exports = { availableChannels, sendRecoveryCode, emailConfigured, whatsappProvider };
+const codeEmailHtml = (name, lines, code, warn) => `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#111827">
+  <p>Olá, ${escapeHtml(name)}.</p>
+  ${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('\n  ')}
+  ${code ? `<p style="font-size:32px;font-weight:bold;letter-spacing:6px;background:#ecfdf5;color:#065f46;text-align:center;padding:16px;border-radius:12px">${code}</p>` : ''}
+  <p style="color:#6b7280;font-size:14px">${escapeHtml(warn)}</p>
+</div>`;
+
+// Troca de e-mail: código enviado para o e-mail NOVO (confirma que ele é do cliente)
+const sendEmailChangeCode = async ({ to, name, code, minutes }) => {
+    const line = `Para confirmar ${to} como o novo e-mail da sua conta no ${siteName()}, use o código:`;
+    const warn = `Ele vale por ${minutes} minutos. Se não foi você que pediu, ignore esta mensagem: nada muda na conta.`;
+    await sendEmail({
+        to,
+        subject: `${code} é o seu código para confirmar o novo e-mail — ${siteName()}`,
+        text: `Olá, ${name}.\n\n${line} ${code}\n\n${warn}`,
+        html: codeEmailHtml(name, [line], code, warn),
+    });
+};
+
+// Troca de e-mail concluída: aviso para o e-mail ANTIGO (se não foi o dono, ele fica sabendo)
+const sendEmailChangedNotice = async ({ to, name, newEmail }) => {
+    const line = `O e-mail da sua conta no ${siteName()} foi alterado para ${newEmail}. A partir de agora, use o novo e-mail para entrar.`;
+    const warn = 'Se não foi você, responda pelo "Fale conosco" do site o quanto antes para recuperarmos a sua conta.';
+    await sendEmail({
+        to,
+        subject: `O e-mail da sua conta foi alterado — ${siteName()}`,
+        text: `Olá, ${name}.\n\n${line}\n\n${warn}`,
+        html: codeEmailHtml(name, [line], null, warn),
+    });
+};
+
+module.exports = {
+    availableChannels, sendRecoveryCode, sendEmailChangeCode, sendEmailChangedNotice, emailConfigured, whatsappProvider,
+};
