@@ -77,7 +77,9 @@ const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
             {groups.map(([title, items]) => (
               <div key={title || '_'} className="flex flex-col items-center gap-3 min-w-0">
                 {title && <p className="text-sm font-medium text-gray-500">{title}</p>}
-                <div className="flex flex-col items-center gap-3">
+                {/* Área dos selos com a altura do selo mais alto (80 px): selos mais baixos
+                    (ex.: Site Blindado) ficam centralizados na mesma linha do meio dos outros */}
+                <div className="flex flex-col items-center justify-center gap-3 min-h-[80px]">
                   {items.map((logo) => (
                     // Selo com link de verificação: abre a página oficial em outra aba
                     logo.link ? (
