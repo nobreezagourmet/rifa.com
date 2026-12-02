@@ -1474,7 +1474,6 @@ function renderTicket(t) {
     const phone = String(t.phone || '').replace(/\D/g, '');
     const greeting = `Olá, ${(t.socialName || t.name).split(' ')[0]}! Aqui é a equipe Cota Aki, sobre o atendimento ${t.protocol}.`;
     const wa = phone ? `https://wa.me/55${phone}?text=${encodeURIComponent(greeting)}` : '';
-    const mail = t.email ? `mailto:${encodeURIComponent(t.email)}?subject=${encodeURIComponent(`Atendimento ${t.protocol}`)}&body=${encodeURIComponent(`${greeting}\n\n`)}` : '';
     const closed = t.status === 'fechado';
 
     $('supportDetail').innerHTML = `
@@ -1493,11 +1492,7 @@ function renderTicket(t) {
         </div>
         <div class="flex flex-wrap gap-2 mb-4">
             ${wa ? `<a href="${escapeHtml(wa)}" target="_blank" rel="noopener noreferrer" class="bg-green-600 hover:bg-green-700 text-white text-sm px-3 py-1.5 rounded-lg"><i class="fab fa-whatsapp mr-1"></i>WhatsApp</a>` : ''}
-            ${mail ? `<a href="${escapeHtml(mail)}" class="bg-gray-700 hover:bg-gray-800 text-white text-sm px-3 py-1.5 rounded-lg"><i class="fas fa-envelope mr-1"></i>E-mail</a>` : ''}
             ${t.customerId ? `<button type="button" data-action="copy" data-value="${escapeHtml(t.customerId)}" class="bg-gray-100 hover:bg-gray-200 text-gray-800 text-sm px-3 py-1.5 rounded-lg"><i class="fas fa-copy mr-1"></i>ID do cliente</button>` : ''}
-            <button type="button" data-support-action="${closed ? 'reopen' : 'close'}" class="ml-auto ${closed ? 'bg-amber-500 hover:bg-amber-600' : 'bg-gray-200 hover:bg-gray-300 text-gray-800'} ${closed ? 'text-white' : ''} text-sm px-3 py-1.5 rounded-lg">
-                <i class="fas ${closed ? 'fa-undo' : 'fa-check'} mr-1"></i>${closed ? 'Reabrir' : 'Encerrar'}
-            </button>
         </div>
         <div id="supportThread" class="space-y-3 max-h-80 overflow-y-auto pr-1 mb-4">
             ${t.messages.map((m) => `
@@ -1505,12 +1500,19 @@ function renderTicket(t) {
                     <div class="max-w-[85%] rounded-2xl px-4 py-2 text-sm break-words ${m.from === 'equipe' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-800 border border-gray-200'}"><p class="text-[11px] font-semibold mb-0.5 ${m.from === 'equipe' ? 'text-blue-100' : 'text-gray-500'}">${m.from === 'equipe' ? `Equipe${m.admin ? ` (${escapeHtml(m.admin)})` : ''}` : 'Cliente'} · ${escapeHtml(shortDateTime(m.at))}</p><span class="whitespace-pre-wrap">${escapeHtml(m.text)}</span></div>
                 </div>`).join('')}
         </div>
-        <textarea id="supportReplyText" rows="3" maxlength="2000" class="field mb-2" placeholder="Escreva a resposta (o cliente vê no site e recebe no e-mail dele)"></textarea>
+        ${closed ? `
+        <div class="bg-gray-50 border border-gray-200 rounded-lg p-3 flex flex-wrap items-center gap-3">
+            <p class="text-sm text-gray-600 flex-1"><i class="fas fa-lock mr-1"></i>Atendimento encerrado. O cliente não pode mais responder nele.</p>
+            <button type="button" data-support-action="reopen" class="bg-amber-500 hover:bg-amber-600 text-white px-4 py-2 rounded-lg font-medium"><i class="fas fa-undo mr-2"></i>Reabrir atendimento</button>
+        </div>
+        <div id="supportReplyStatus" class="mt-2"></div>` : `
+        <textarea id="supportReplyText" rows="3" maxlength="2000" class="field mb-2" placeholder="Escreva a resposta (o cliente vê no site)"></textarea>
         <div id="supportReplyStatus" class="mb-2"></div>
         <div class="flex flex-wrap gap-2">
             <button type="button" data-support-action="reply" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium"><i class="fas fa-paper-plane mr-2"></i>Enviar resposta</button>
             <button type="button" data-support-action="reply-close" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg font-medium"><i class="fas fa-check-double mr-2"></i>Responder e encerrar</button>
-        </div>`;
+            <button type="button" data-support-action="close" class="ml-auto bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-lg font-medium"><i class="fas fa-check mr-2"></i>Encerrar atendimento</button>
+        </div>`}`;
     const thread = $('supportThread');
     thread.scrollTop = thread.scrollHeight;
 }
@@ -1576,8 +1578,7 @@ $('supportDetail').addEventListener('click', async (e) => {
             res = await api(`/api/admin/support/${encodeURIComponent(support.selected)}`, { method: 'PATCH', body: { status: action === 'close' ? 'fechado' : 'aberto' } });
         }
         renderTicket(res.data);
-        // Resposta salva mas o e-mail falhou: aviso em vermelho
-        notify(res.message, res.emailSent === false && /Não foi possível/.test(res.message) ? 'error' : 'success');
+        notify(res.message, 'success');
         loadSupport(support.page);
     } catch (error) {
         showStatus('supportReplyStatus', error.message, 'error');

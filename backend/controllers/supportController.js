@@ -8,7 +8,6 @@ const { httpError, escapeRegex } = require('../utils/http');
 const { SUBJECTS } = SupportTicket;
 const { verifyCaptcha } = require('../utils/captcha');
 const { audit } = require('../utils/audit');
-const notify = require('../utils/notify');
 
 const SUBJECT_LABELS = {
     pagamento: 'Pagamento / PIX',
@@ -259,33 +258,13 @@ const adminReply = asyncHandler(async (req, res) => {
     t.lastMessageAt = new Date();
     await t.save();
     await t.populate('messages.adminId', 'name');
-
-    // A resposta também vai para o e-mail que o cliente informou no atendimento.
-    // Se o e-mail falhar, a resposta continua salva (o cliente vê no site).
-    let emailNote;
-    let emailSent = false;
-    if (!t.email) {
-        emailNote = 'O cliente não informou e-mail: avise pelo WhatsApp.';
-    } else {
-        try {
-            await notify.sendSupportReply({
-                to: t.email,
-                name: t.socialName || t.name,
-                protocol: t.protocol,
-                subjectLabel: SUBJECT_LABELS[t.subject],
-                text,
-                closed: t.status === 'fechado',
-            });
-            emailSent = true;
-            emailNote = `E-mail enviado para ${t.email}.`;
-        } catch (error) {
-            console.error(`[atendimento] falha ao enviar a resposta de ${t.protocol} por e-mail: ${error.message}`);
-            emailNote = 'Não foi possível enviar o e-mail (a resposta ficou salva no site). Avise pelo WhatsApp se precisar.';
-        }
-    }
-
-    const base = t.status === 'fechado' ? 'Resposta enviada e atendimento encerrado.' : 'Resposta enviada.';
-    res.json({ success: true, message: `${base} ${emailNote}`, emailSent, data: forAdmin(t) });
+    // A resposta fica no próprio atendimento: o cliente vê no site
+    // ("Acompanhar" com protocolo e código, ou "Minhas mensagens" se tiver conta).
+    res.json({
+        success: true,
+        message: t.status === 'fechado' ? 'Resposta enviada e atendimento encerrado' : 'Resposta enviada (o cliente vê no site)',
+        data: forAdmin(t),
+    });
 });
 
 // @desc    Encerrar / reabrir
