@@ -42,7 +42,7 @@ const FooterSeal: React.FC<{ logo: FooterLogo }> = ({ logo }) => {
 const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
   const groups = groupLogos(logos);
   return (
-    <footer className="w-full max-w-4xl mx-auto mt-6 pb-4 space-y-4">
+    <footer className="w-full max-w-4xl mx-auto mt-6 pb-3 space-y-4">
       {/* Atendimento */}
       <button
         type="button"

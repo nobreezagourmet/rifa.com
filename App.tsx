@@ -241,8 +241,9 @@ const App: React.FC = () => {
   };
 
   return (
-    // pb-24: espaço para a barra fixa do rodapé não cobrir o fim da página
-    <div className="min-h-screen bg-white px-4 pb-24 flex flex-col items-center">
+    // Espaço no fim = altura exata da barra fixa (64 px) + área segura do iPhone:
+    // o fim da página (copyright) fica logo acima da barra, sem vão em branco
+    <div className="min-h-screen bg-white px-4 flex flex-col items-center" style={{ paddingBottom: 'calc(64px + env(safe-area-inset-bottom))' }}>
       <Header
         user={currentUser}
         logoUrl={settings.logoUrl}
