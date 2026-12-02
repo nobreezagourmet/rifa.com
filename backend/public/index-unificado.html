@@ -443,6 +443,17 @@
                     </div>
                     <div id="brandStatus" class="mt-4"></div>
                 </section>
+                <section data-page="configuracoes" class="glass rounded-2xl p-6 lg:p-8">
+                    <h2 class="text-xl font-bold text-gray-900 mb-2"><i class="fas fa-images text-emerald-600 mr-2"></i>Logos do rodapé</h2>
+                    <p class="text-gray-500 text-sm mb-6">Aparecem no fim do site (parceiros, selos, meios de pagamento...). Até 12 logos, na ordem em que forem enviadas. Recomendado: PNG com fundo transparente, ~300 × 120 px.</p>
+                    <div id="footerLogosList" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 mb-6"></div>
+                    <div class="flex flex-wrap gap-2">
+                        <input type="file" id="footerLogoFile" accept="image/jpeg,image/png,image/gif,image/webp" class="field flex-1 min-w-[200px] text-gray-600">
+                        <input type="text" id="footerLogoName" maxlength="60" placeholder="Nome (ex.: Loteria Federal)" class="field flex-1 min-w-[180px]">
+                        <button type="button" id="footerLogoAddBtn" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg"><i class="fas fa-plus mr-2"></i>Adicionar</button>
+                    </div>
+                    <div id="footerLogosStatus" class="mt-4"></div>
+                </section>
             </main>
         </div>
     </div>

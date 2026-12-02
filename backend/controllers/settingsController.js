@@ -8,8 +8,15 @@ const KINDS = { logo: 'logoFileName' };
 
 const getDoc = async () => (await SiteSettings.findOne({ key: 'site' })) || new SiteSettings({ key: 'site' });
 
+const MAX_FOOTER_LOGOS = 12;
+
 const format = (doc, req) => ({
     logoUrl: doc.logoFileName ? toPublicUrl(req, `/uploads/${doc.logoFileName}`) : null,
+    footerLogos: (doc.footerLogos || []).map((l) => ({
+        id: l.fileName,
+        name: l.name || '',
+        url: toPublicUrl(req, `/uploads/${l.fileName}`),
+    })),
     updatedAt: doc.updatedAt || null,
 });
 
@@ -63,4 +70,41 @@ const removeSiteImage = asyncHandler(async (req, res) => {
     res.json({ success: true, message: 'Logo removida', data: format(doc, req) });
 });
 
-module.exports = { getSiteSettings, uploadSiteImage, removeSiteImage };
+// @desc    Adiciona uma logo ao rodapé do site (multipart "image" + "name" opcional)
+// @route   POST /api/admin/settings/footer-logos
+// @access  Private/Admin
+const addFooterLogo = asyncHandler(async (req, res) => {
+    if (!req.file) {
+        res.status(400);
+        throw new Error('Envie uma imagem (JPG, PNG, GIF ou WEBP)');
+    }
+    const doc = await getDoc();
+    if ((doc.footerLogos || []).length >= MAX_FOOTER_LOGOS) {
+        await deleteImage(req.file.filename);
+        res.status(400);
+        throw new Error(`O rodapé aceita até ${MAX_FOOTER_LOGOS} logos. Remova uma antes de enviar outra.`);
+    }
+    // Nome = texto alternativo da imagem (acessibilidade); sem < > para não virar HTML
+    const name = typeof req.body.name === 'string' ? req.body.name.replace(/[<>]/g, '').trim().slice(0, 60) : '';
+    doc.footerLogos.push({ fileName: req.file.filename, name });
+    await doc.save();
+    res.json({ success: true, message: 'Logo adicionada ao rodapé', data: format(doc, req) });
+});
+
+// @desc    Remove uma logo do rodapé
+// @route   DELETE /api/admin/settings/footer-logos/:id
+// @access  Private/Admin
+const removeFooterLogo = asyncHandler(async (req, res) => {
+    const doc = await getDoc();
+    const item = (doc.footerLogos || []).find((l) => l.fileName === req.params.id);
+    if (!item) {
+        res.status(404);
+        throw new Error('Logo não encontrada');
+    }
+    doc.footerLogos = doc.footerLogos.filter((l) => l.fileName !== req.params.id);
+    await doc.save();
+    await deleteImage(item.fileName);
+    res.json({ success: true, message: 'Logo removida do rodapé', data: format(doc, req) });
+});
+
+module.exports = { getSiteSettings, uploadSiteImage, removeSiteImage, addFooterLogo, removeFooterLogo };

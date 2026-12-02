@@ -116,6 +116,10 @@ Contas de **admin** não recuperam pelo site: use `npm run create-admin -- <emai
 No painel, em **Rifas**: **Tornar principal** coloca a rifa em destaque no topo do site (só uma por
 vez; tirar o destaque devolve à lista). As setas **↑ ↓** definem a ordem das outras (2ª, 3ª...).
 Sem principal escolhida, a rifa mais nova aparece no topo. Ao sortear, a rifa deixa de ser a principal.
+No site, só uma rifa fica aberta (grande) por vez: tocar em outra abre ela e fecha a anterior.
+
+**Logos do rodapé**: painel → **Configurações** → "Logos do rodapé" (até 12, com nome opcional).
+Aparecem no fim do site, acima do copyright.
 
 ## 4.5. Sorteio (procedimento obrigatório)
 

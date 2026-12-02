@@ -217,10 +217,12 @@ const App: React.FC = () => {
       default:
         return (
           <div className="space-y-8">
-            <RaffleList onRaffleSelect={handleRaffleSelect} onLoaded={handleRafflesLoaded} />
-            {/* Sem rifa aberta (ou sem nenhuma rifa ativa): o rodapé continua dando acesso a
-                Resultados, Regulamento e Meus números. A página da rifa já tem o próprio rodapé. */}
-            {!selectedRaffle && <Footer onNavigate={handleNavigate} />}
+            <RaffleList
+              onRaffleSelect={handleRaffleSelect}
+              onLoaded={handleRafflesLoaded}
+              // Abriu outra rifa na lista: fecha a área de compra da anterior
+              onOpenChange={(id) => setSelectedRaffle((prev) => (prev && prev.id !== id ? null : prev))}
+            />
             {selectedRaffle && (
               <div className="mt-8">
                 <RafflePage
@@ -228,10 +230,11 @@ const App: React.FC = () => {
                   raffle={selectedRaffle}
                   initialQuantity={initialQuantity}
                   onPurchase={handlePurchaseClick}
-                  onNavigate={handleNavigate}
                 />
               </div>
             )}
+            {/* Fim da página: atendimento, avisos e as logos do rodapé (painel → Configurações) */}
+            <Footer onNavigate={handleNavigate} logos={settings.footerLogos} />
           </div>
         );
     }

@@ -1,22 +1,20 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { AppView, Raffle } from '../types';
+import { Raffle } from '../types';
 import PlusIcon from './icons/PlusIcon';
 import MinusIcon from './icons/MinusIcon';
-import Footer from './Footer';
 import RaffleService from '../services/raffleService';
 
 interface RafflePageProps {
   raffle: Raffle;
   initialQuantity?: number;
   onPurchase: (quotas: number) => void;
-  onNavigate: (view: AppView) => void;
 }
 
 const STEP = 10;
 // Valor mínimo de uma cobrança PIX no gateway (AlphaHub). O servidor confere de novo.
 const MIN_PIX_AMOUNT = 1;
 
-const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, onPurchase, onNavigate }) => {
+const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, onPurchase }) => {
   const available = Math.max(0, raffle.availableQuotas);
   // Limite por pedido definido pelo servidor (proteção contra robôs que reservam e não pagam)
   const perOrderLimit = raffle.maxPerOrder && raffle.maxPerOrder > 0 ? raffle.maxPerOrder : available;
@@ -184,7 +182,6 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
           )}
         </div>
       </div>
-      <Footer onNavigate={onNavigate} />
     </div>
   );
 };

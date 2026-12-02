@@ -14,7 +14,9 @@ const {
     getCustomerNumbers,
     getRefunds,
 } = require('../controllers/adminController');
-const { uploadSiteImage, removeSiteImage } = require('../controllers/settingsController');
+const {
+    uploadSiteImage, removeSiteImage, addFooterLogo, removeFooterLogo,
+} = require('../controllers/settingsController');
 const twoFactor = require('../controllers/twoFactorController');
 const support = require('../controllers/supportController');
 const { getNotifications } = require('../controllers/notificationController');
@@ -40,7 +42,10 @@ router.get('/number', lookupNumber);
 router.post('/raffle/:id/draw', confirmDraw);
 router.get('/customer/:id/numbers', getCustomerNumbers);
 
-// Identidade visual do site (logo)
+// Identidade visual do site: logos do rodapé (antes de "/settings/:kind")
+router.post('/settings/footer-logos', upload.single('image'), addFooterLogo);
+router.delete('/settings/footer-logos/:id', removeFooterLogo);
+// Logo do cabeçalho
 router.post('/settings/:kind', upload.single('image'), uploadSiteImage);
 router.delete('/settings/:kind', removeSiteImage);
 

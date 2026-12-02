@@ -27,8 +27,16 @@ export interface Raffle {
 }
 
 // Identidade visual configurada no painel admin (GET /api/settings)
+export interface FooterLogo {
+  id: string;
+  name: string;
+  url: string;
+}
+
 export interface SiteSettings {
   logoUrl: string | null;
+  // Logos do rodapé (parceiros, selos...), enviadas pelo painel
+  footerLogos?: FooterLogo[];
 }
 
 export enum AppView {

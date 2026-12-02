@@ -1,14 +1,15 @@
 import React from 'react';
-import { AppView } from '../types';
+import { AppView, FooterLogo } from '../types';
 import { MIN_AGE } from './AgeGate';
 
 interface FooterProps {
   onNavigate: (view: AppView) => void;
+  logos?: FooterLogo[];
 }
 
 // Os atalhos (meus números, regulamento, resultados) ficam na barra fixa do
 // rodapé da tela (BottomNav); aqui ficam o atendimento e os avisos.
-const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
+const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
   return (
     <footer className="w-full max-w-4xl mx-auto mt-6 pb-4 space-y-4">
       {/* Atendimento */}
@@ -38,6 +39,21 @@ const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
           confirmada após o pagamento via PIX. A origem de cada resultado e o horário de encerramento das vendas
           ficam publicados na página de resultados. Imagens meramente ilustrativas. Antes de participar, leia o regulamento.
         </p>
+        {/* Logos do rodapé (enviadas no painel → Configurações) */}
+        {logos.length > 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-4 pt-4 border-t border-gray-100">
+            {logos.map((logo) => (
+              <img
+                key={logo.id}
+                src={logo.url}
+                alt={logo.name || 'Logo'}
+                title={logo.name || undefined}
+                loading="lazy"
+                className="h-10 w-auto max-w-[120px] object-contain"
+              />
+            ))}
+          </div>
+        )}
         <p className="text-xs text-gray-400">© {new Date().getFullYear()} RaffleHub · Todos os direitos reservados.</p>
       </div>
     </footer>

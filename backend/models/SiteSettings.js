@@ -5,6 +5,14 @@ const mongoose = require('mongoose');
 const siteSettingsSchema = mongoose.Schema({
     key: { type: String, required: true, unique: true, default: 'site' },
     logoFileName: { type: String, default: null },
+    // Logos do rodapé (parceiros, selos, meios de pagamento...), na ordem de envio
+    footerLogos: {
+        type: [{
+            fileName: { type: String, required: true },
+            name: { type: String, default: '' },
+        }],
+        default: [],
+    },
 }, {
     timestamps: true,
 });

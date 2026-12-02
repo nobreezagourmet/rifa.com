@@ -6,6 +6,8 @@ interface RaffleListProps {
   onRaffleSelect?: (raffle: Raffle, quantity?: number) => void;
   // Chamado a cada atualização da lista (mantém a rifa aberta com os números atuais)
   onLoaded?: (raffles: Raffle[]) => void;
+  // Outra rifa foi aberta na lista (sanfona: só uma aberta por vez)
+  onOpenChange?: (raffleId: string) => void;
 }
 
 const REFRESH_MS = 30000;
@@ -36,11 +38,13 @@ const RaffleImage: React.FC<{ raffle: Raffle; compact?: boolean }> = ({ raffle, 
 interface RaffleCardProps {
   raffle: Raffle;
   onSelect?: (raffle: Raffle, quantity?: number) => void;
-  // Rifa principal: card maior, em destaque no topo
+  // Card aberto (grande, com os combos)
   highlight?: boolean;
+  // Rifa principal (selo "RIFA PRINCIPAL")
+  principal?: boolean;
 }
 
-const RaffleCard: React.FC<RaffleCardProps> = ({ raffle, onSelect, highlight = false }) => {
+const RaffleCard: React.FC<RaffleCardProps> = ({ raffle, onSelect, highlight = false, principal = false }) => {
   const soldOut = raffle.availableQuotas <= 0;
   const combos = (raffle.quickSelectPackages || [])
     .filter((p) => p <= raffle.availableQuotas && (!raffle.maxPerOrder || p <= raffle.maxPerOrder))
@@ -62,7 +66,7 @@ const RaffleCard: React.FC<RaffleCardProps> = ({ raffle, onSelect, highlight = f
         }`}
       >
         <RaffleImage raffle={raffle} />
-        {highlight && (
+        {principal && (
           <span className="absolute top-3 left-3 px-3 py-1 rounded-full text-xs font-extrabold bg-amber-400 text-gray-900 shadow">
             <i className="fa-solid fa-star mr-1"></i>RIFA PRINCIPAL
           </span>
@@ -203,7 +207,7 @@ const ConcludedCard: React.FC<{ result: DrawResult }> = ({ result }) => (
 
 // Rifa ativa em formato compacto (mesmo visual das concluídas): a lista
 // continua limpa mesmo com muitas rifas. Tocar abre a página da rifa.
-const CompactRaffleCard: React.FC<{ raffle: Raffle; onSelect?: (raffle: Raffle) => void }> = ({ raffle, onSelect }) => {
+const CompactRaffleCard: React.FC<{ raffle: Raffle; onSelect?: (raffle: Raffle) => void; principal?: boolean }> = ({ raffle, onSelect, principal = false }) => {
   const soldOut = raffle.availableQuotas <= 0;
   return (
     <button
@@ -217,6 +221,11 @@ const CompactRaffleCard: React.FC<{ raffle: Raffle; onSelect?: (raffle: Raffle) 
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2 mb-1">
+          {principal && (
+            <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-400 text-gray-900">
+              <i className="fa-solid fa-star mr-1"></i>Principal
+            </span>
+          )}
           <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full text-white ${soldOut ? 'bg-gray-500' : 'bg-emerald-500'}`}>
             {soldOut ? 'Esgotada' : 'Ativa'}
           </span>
@@ -240,8 +249,11 @@ const CompactRaffleCard: React.FC<{ raffle: Raffle; onSelect?: (raffle: Raffle) 
 
 type ListTab = 'ativas' | 'concluidas';
 
-const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect, onLoaded }) => {
+const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect, onLoaded, onOpenChange }) => {
   const [raffles, setRaffles] = useState<Raffle[]>([]);
+  // Rifa aberta na sanfona (padrão: a primeira da lista, que é a principal)
+  const [openId, setOpenId] = useState<string | null>(null);
+  const scrollToOpen = useRef(false);
   const [results, setResults] = useState<DrawResult[]>([]);
   const [tab, setTab] = useState<ListTab>('ativas');
   const [loading, setLoading] = useState(true);
@@ -276,6 +288,23 @@ const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect, onLoaded }) => 
     const interval = setInterval(() => loadRaffles(true), REFRESH_MS);
     return () => clearInterval(interval);
   }, [loadRaffles]);
+
+  // A rifa aberta saiu da lista (encerrada/desativada)? Volta para a primeira.
+  const openRaffleId = raffles.some((r) => r.id === openId) ? openId : (raffles[0]?.id ?? null);
+
+  const openRaffle = (id: string) => {
+    setOpenId(id);
+    scrollToOpen.current = true;
+    onOpenChange?.(id);
+  };
+
+  // Depois de abrir outra rifa, rola até ela (o card anterior fechou e a página mudou de altura)
+  useEffect(() => {
+    if (!scrollToOpen.current || !openRaffleId) return;
+    scrollToOpen.current = false;
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById(`rifa-${openRaffleId}`)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  }, [openRaffleId]);
 
   if (loading) {
     return (
@@ -342,14 +371,23 @@ const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect, onLoaded }) => 
         </div>
       ) : (
         <div className="space-y-8">
-          {/* A lista já vem na ordem do painel: a principal primeiro, depois a 2ª, a 3ª... */}
-          <RaffleCard raffle={raffles[0]} onSelect={onRaffleSelect} highlight />
+          {/* A lista vem na ordem do painel (principal, 2ª, 3ª...). Sanfona: só uma
+              rifa fica aberta (grande); tocar em outra abre ela e fecha a anterior. */}
+          <div id={`rifa-${raffles[0].id}`} className="scroll-mt-4">
+            {raffles[0].id === openRaffleId
+              ? <RaffleCard raffle={raffles[0]} onSelect={onRaffleSelect} highlight principal />
+              : <CompactRaffleCard raffle={raffles[0]} onSelect={(r) => openRaffle(r.id)} principal />}
+          </div>
           {raffles.length > 1 && (
             <section>
               <h2 className="text-lg font-extrabold text-gray-900 mb-3">Outras rifas</h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {raffles.slice(1).map((raffle) => (
-                  <CompactRaffleCard key={raffle.id} raffle={raffle} onSelect={onRaffleSelect} />
+                  <div key={raffle.id} id={`rifa-${raffle.id}`} className={`scroll-mt-4 ${raffle.id === openRaffleId ? 'md:col-span-2' : ''}`}>
+                    {raffle.id === openRaffleId
+                      ? <RaffleCard raffle={raffle} onSelect={onRaffleSelect} highlight />
+                      : <CompactRaffleCard raffle={raffle} onSelect={(r) => openRaffle(r.id)} />}
+                  </div>
                 ))}
               </div>
             </section>

@@ -523,7 +523,57 @@ function renderBrand(data) {
     $('logoPreview').innerHTML = data.logoUrl
         ? `<img src="${escapeHtml(data.logoUrl)}" alt="Logo" class="max-h-full max-w-full object-contain">`
         : '<span class="text-gray-400 text-sm text-center">Nenhuma logo enviada (o site usa a logo padrão RaffleHub)</span>';
+    renderFooterLogos(data.footerLogos || []);
 }
+
+function renderFooterLogos(logos) {
+    $('footerLogosList').innerHTML = logos.length
+        ? logos.map((l) => `
+            <div class="border border-gray-200 rounded-lg p-2 flex flex-col gap-2">
+                <div class="h-16 bg-gray-50 rounded flex items-center justify-center p-2">
+                    <img src="${escapeHtml(l.url)}" alt="${escapeHtml(l.name || 'Logo')}" class="max-h-full max-w-full object-contain">
+                </div>
+                <p class="text-xs text-gray-600 truncate" title="${escapeHtml(l.name)}">${escapeHtml(l.name || 'Sem nome')}</p>
+                <button type="button" data-action="remove-footer-logo" data-id="${escapeHtml(l.id)}" class="text-xs bg-gray-100 hover:bg-red-50 hover:text-red-700 text-gray-700 py-1 rounded"><i class="fas fa-trash mr-1"></i>Remover</button>
+            </div>`).join('')
+        : '<p class="col-span-full text-sm text-gray-400">Nenhuma logo no rodapé ainda.</p>';
+}
+
+$('footerLogoAddBtn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const file = $('footerLogoFile').files[0];
+    if (!file) return showStatus('footerLogosStatus', 'Escolha a imagem da logo', 'error');
+    const form = new FormData();
+    form.append('image', file);
+    form.append('name', $('footerLogoName').value.trim());
+    btn.disabled = true;
+    try {
+        const data = await api('/api/admin/settings/footer-logos', { method: 'POST', body: form, isForm: true });
+        $('footerLogoFile').value = '';
+        $('footerLogoName').value = '';
+        renderFooterLogos(data.data.footerLogos);
+        showStatus('footerLogosStatus', data.message, 'success');
+    } catch (error) {
+        showStatus('footerLogosStatus', error.message, 'error');
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+$('footerLogosList').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-action="remove-footer-logo"]');
+    if (!btn) return;
+    if (!confirm('Remover esta logo do rodapé?')) return;
+    btn.disabled = true;
+    try {
+        const data = await api(`/api/admin/settings/footer-logos/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        renderFooterLogos(data.data.footerLogos);
+        showStatus('footerLogosStatus', data.message, 'success');
+    } catch (error) {
+        showStatus('footerLogosStatus', error.message, 'error');
+        btn.disabled = false;
+    }
+});
 
 async function loadSiteSettings() {
     try {
