@@ -38,6 +38,18 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
   const popularPackage = packages.length > 1 ? packages[Math.floor(packages.length / 2)] : undefined;
 
   const totalPrice = quantity * raffle.pricePerQuota;
+  // Ex.: "sábado, 05/12/2026 às 19:00" (sempre no horário de Brasília)
+  const drawDateText = raffle.drawDate
+    ? (() => {
+      const d = new Date(raffle.drawDate);
+      if (Number.isNaN(d.getTime())) return '';
+      const tz = 'America/Sao_Paulo';
+      const weekday = d.toLocaleDateString('pt-BR', { weekday: 'long', timeZone: tz });
+      const date = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: tz });
+      const time = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: tz });
+      return `${weekday}, ${date} às ${time}`;
+    })()
+    : '';
   // O banco (AlphaHub) não aceita PIX abaixo de R$ 1,00
   const minQuantity = raffle.pricePerQuota > 0 ? Math.ceil(MIN_PIX_AMOUNT / raffle.pricePerQuota - 1e-9) : 1;
   const belowMinimum = quantity > 0 && quantity < minQuantity;
@@ -74,6 +86,24 @@ const RafflePage: React.FC<RafflePageProps> = ({ raffle, initialQuantity = 0, on
 
         {/* Card de compra */}
         <div className="bg-white p-6 md:p-8 -mt-16 relative z-20 mx-4 md:mx-auto md:max-w-2xl rounded-2xl border border-gray-200 shadow-xl">
+          {/* Qual concurso da Loteria Federal define o resultado, e quando */}
+          {raffle.federalContest && (
+            <div className="flex items-start gap-3 bg-emerald-50 border border-emerald-200 rounded-xl p-4 mb-6">
+              <i className="fa-solid fa-building-columns text-emerald-700 text-xl mt-0.5"></i>
+              <div className="text-sm text-gray-700">
+                <p>
+                  O resultado sai pelo <span className="font-bold text-gray-900">concurso nº {raffle.federalContest} da Loteria Federal</span>
+                  {' '}(1º prêmio).
+                </p>
+                {drawDateText && (
+                  <p className="mt-0.5">
+                    <i className="fa-regular fa-calendar mr-1 text-emerald-700"></i>
+                    Sorteio: <span className="font-semibold text-gray-900">{drawDateText}</span>
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
           <div className="mb-6">
             <h3 className="text-center font-semibold text-gray-700 mb-2">
               {raffle.soldQuotas.toLocaleString('pt-BR')} de {raffle.totalQuotas.toLocaleString('pt-BR')} cotas vendidas

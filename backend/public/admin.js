@@ -737,6 +737,7 @@ function renderRaffles(raffles) {
                         <button type="button" data-action="copy" data-value="${id}" class="text-xs text-gray-500 hover:text-gray-900 font-mono" title="Copiar ID">
                             ${id} <i class="fas fa-copy ml-1"></i>
                         </button>
+                        ${r.federalContest ? `<p class="text-xs text-gray-700 mt-1"><i class="fas fa-landmark mr-1 text-emerald-700"></i>Loteria Federal · concurso <strong>${escapeHtml(r.federalContest)}</strong>${r.drawDate ? ` · ${escapeHtml(new Date(r.drawDate).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))}` : ''}</p>` : ''}
                     </div>
                     <span class="${r.status === 'completed' ? 'bg-gray-700' : r.isActive ? 'bg-green-500' : r.salesClosedAt ? 'bg-amber-500' : 'bg-gray-400'} text-white text-xs px-3 py-1 rounded-full whitespace-nowrap">
                         ${r.status === 'completed' ? '<i class="fas fa-flag-checkered mr-1"></i>FINALIZADA' : r.isActive ? 'ATIVA' : r.salesClosedAt ? 'VENDAS ENCERRADAS' : 'INATIVA'}
@@ -949,7 +950,10 @@ function openDraw(id) {
     drawChecked = null;
     $('drawTitle').textContent = `${raffle.title} (${raffle.formattedId}) — números de ${'1'.padStart(String(raffle.totalQuotas).length, '0')} a ${raffle.totalQuotas}`;
     $('drawNumber').value = '';
-    $('drawReference').value = '';
+    // Referência já preenchida com o concurso cadastrado na rifa (dá para editar)
+    $('drawReference').value = raffle.federalContest
+        ? `Loteria Federal, concurso ${raffle.federalContest}${raffle.drawDate ? ` (${new Date(raffle.drawDate).toLocaleDateString('pt-BR')})` : ''}`
+        : '';
     $('drawResult').innerHTML = '';
     $('drawConfirmBtn').classList.add('hidden');
     $('drawReferenceBox').classList.add('hidden');
@@ -1164,7 +1168,15 @@ $('createRaffleForm').addEventListener('submit', async (e) => {
         .filter((p) => Number.isInteger(p) && p > 0);
     const image = $('raffleImage').files[0];
 
+    const contest = onlyDigits($('federalContest').value);
+    // datetime-local vem no horário do computador (Brasília): vira data completa (ISO)
+    const drawLocal = $('drawDate').value;
+    const drawAt = drawLocal ? new Date(drawLocal) : null;
+
     if (!title) return showStatus('raffleStatus', 'Título é obrigatório', 'error');
+    if (!contest || contest.length > 6) return showStatus('raffleStatus', 'Informe o número do concurso da Loteria Federal (ex.: 6122)', 'error');
+    if (!drawAt || Number.isNaN(drawAt.getTime())) return showStatus('raffleStatus', 'Informe a data e a hora do sorteio', 'error');
+    if (drawAt.getTime() <= Date.now()) return showStatus('raffleStatus', 'A data do sorteio precisa ser no futuro', 'error');
     if (!(price >= 0.01)) return showStatus('raffleStatus', 'Preço deve ser no mínimo R$ 0,01', 'error');
     if (!Number.isInteger(total) || total < 1 || total > 100000) {
         return showStatus('raffleStatus', 'Total de cotas deve ser entre 1 e 100.000', 'error');
@@ -1176,6 +1188,8 @@ $('createRaffleForm').addEventListener('submit', async (e) => {
     form.append('pricePerQuota', String(price));
     form.append('totalQuotas', String(total));
     form.append('quickSelectPackages', JSON.stringify(packages));
+    form.append('federalContest', contest);
+    form.append('drawDate', drawAt.toISOString());
     if (image) form.append('image', image);
 
     const btn = $('createRaffleBtn');

@@ -108,6 +108,19 @@ const raffleSchema = mongoose.Schema({
         type: Date,
         default: null,
     },
+    // Concurso da Loteria Federal que vai definir o resultado (ex.: "6122") e a
+    // data/hora do sorteio. Obrigatórios ao CRIAR a rifa (validado no controller);
+    // rifas antigas podem não ter.
+    federalContest: {
+        type: String,
+        default: null,
+        trim: true,
+        maxlength: 10,
+    },
+    drawDate: {
+        type: Date,
+        default: null,
+    },
     // Origem verificável do resultado (ex.: "Loteria Federal, concurso 5912, 29/11/2026").
     // Fica pública na página de resultados para qualquer participante conferir.
     drawReference: {

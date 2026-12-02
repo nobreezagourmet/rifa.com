@@ -99,6 +99,9 @@ const formatRaffle = (raffle, req, { includePrivate = false, counts, winner } = 
         salesClosedAt: raffle.salesClosedAt || null,
         featured: Boolean(raffle.featured),
         displayOrder: raffle.displayOrder || 0,
+        // Concurso da Loteria Federal que define o resultado e quando é o sorteio
+        federalContest: raffle.federalContest || null,
+        drawDate: raffle.drawDate || null,
     };
 
     if (includePrivate) {

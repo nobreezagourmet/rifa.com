@@ -513,7 +513,7 @@ const parsePackages = (raw, totalQuotas) => {
 // @route   POST /api/admin/create-raffle
 // @access  Private/Admin
 const createRaffle = asyncHandler(async (req, res) => {
-    const { title, description, pricePerQuota, totalQuotas, quickSelectPackages } = req.body;
+    const { title, description, pricePerQuota, totalQuotas, quickSelectPackages, federalContest, drawDate } = req.body;
 
     // Dado inválido: a imagem já gravada no banco é apagada ANTES de responder
     const fail = async (message) => {
@@ -542,11 +542,28 @@ const createRaffle = asyncHandler(async (req, res) => {
         await fail('Total de cotas deve ser um número inteiro entre 1 e 100.000');
     }
 
+    // Concurso da Loteria Federal (só dígitos, ex.: "6122") e data/hora do sorteio
+    const contest = typeof federalContest === 'string' || typeof federalContest === 'number'
+        ? String(federalContest).trim().replace(/^0+(?=\d)/, '')
+        : '';
+    if (!/^\d{1,6}$/.test(contest)) {
+        await fail('Informe o número do concurso da Loteria Federal (só números, ex.: 6122)');
+    }
+    const drawAt = typeof drawDate === 'string' && drawDate ? new Date(drawDate) : null;
+    if (!drawAt || Number.isNaN(drawAt.getTime())) {
+        await fail('Informe a data e a hora do sorteio');
+    }
+    if (drawAt.getTime() <= Date.now()) {
+        await fail('A data do sorteio precisa ser no futuro');
+    }
+
     const raffleData = {
         title: title.trim(),
         pricePerQuota: Math.round(priceNum * 100) / 100,
         totalQuotas: quotasNum,
         availableQuotas: quotasNum,
+        federalContest: contest,
+        drawDate: drawAt,
         isActive: false, // nasce como rascunho; o admin ativa pelo painel
         status: 'draft',
         quickSelectPackages: parsePackages(quickSelectPackages, quotasNum),

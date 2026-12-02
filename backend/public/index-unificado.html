@@ -232,7 +232,19 @@
                         </div>
                         <div>
                             <label for="raffleDescription" class="block text-gray-700 text-sm font-medium mb-2">Descrição (opcional)</label>
-                            <textarea id="raffleDescription" rows="2" maxlength="1000" class="field" placeholder="Detalhes do prêmio, data do sorteio..."></textarea>
+                            <textarea id="raffleDescription" rows="2" maxlength="1000" class="field" placeholder="Detalhes do prêmio..."></textarea>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label for="federalContest" class="block text-gray-700 text-sm font-medium mb-2">Concurso da Loteria Federal</label>
+                                <input type="text" id="federalContest" required inputmode="numeric" maxlength="6" autocomplete="off" class="field font-mono" placeholder="Ex.: 6122">
+                                <p class="text-gray-500 text-xs mt-1">O 1º prêmio deste concurso define o número vencedor (veja em loterias.caixa.gov.br).</p>
+                            </div>
+                            <div>
+                                <label for="drawDate" class="block text-gray-700 text-sm font-medium mb-2">Data e hora do sorteio</label>
+                                <input type="datetime-local" id="drawDate" required class="field">
+                                <p class="text-gray-500 text-xs mt-1">Dia e horário da extração desse concurso (horário de Brasília).</p>
+                            </div>
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                             <div>

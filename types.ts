@@ -19,6 +19,9 @@ export interface Raffle {
   maxPerOrder?: number;
   // Rifa principal (destaque no topo do site), escolhida no painel
   featured?: boolean;
+  // Concurso da Loteria Federal que define o resultado e a data/hora do sorteio
+  federalContest?: string | null;
+  drawDate?: string | null;
   status: string;
   isActive?: boolean;
 
