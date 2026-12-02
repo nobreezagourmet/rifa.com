@@ -23,7 +23,8 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
   const [step, setStep] = useState<'request' | 'reset'>('request');
   const [email, setEmail] = useState(initialEmail);
   const [channel, setChannel] = useState<Channel>('email');
-  const [available, setAvailable] = useState<Record<Channel, boolean>>({ email: true, whatsapp: true });
+  // Até o servidor responder, só o e-mail (o WhatsApp aparece quando estiver configurado)
+  const [available, setAvailable] = useState<Record<Channel, boolean>>({ email: true, whatsapp: false });
   const [captchaToken, setCaptchaToken] = useState('');
   const captchaRef = useRef<TurnstileHandle>(null);
 
@@ -39,7 +40,7 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
     apiRequest<{ success: boolean; data: Record<Channel, boolean> }>('/auth/recovery/options')
       .then(({ data }) => {
         setAvailable(data);
-        if (!data.email && data.whatsapp) setChannel('whatsapp');
+        setChannel(!data.email && data.whatsapp ? 'whatsapp' : 'email');
       })
       .catch(() => { /* mantém as duas opções; o servidor avisa se alguma estiver fora */ });
   }, []);
@@ -100,7 +101,7 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
       <div className="text-center">
         <h2 className="text-3xl font-extrabold text-gray-900 mb-2">Recuperar conta</h2>
         <p className="text-gray-500">
-          {step === 'request' ? 'Informe seu e-mail e escolha onde quer receber o código.' : 'Digite o código recebido e crie uma senha nova.'}
+          {step === 'request' ? 'Informe o e-mail da sua conta para receber um código.' : 'Digite o código recebido e crie uma senha nova.'}
         </p>
       </div>
 
@@ -109,10 +110,19 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
           <InputField id="rec-email" label="E-mail da conta" type="email" autoComplete="email"
             value={email} onChange={(e) => setEmail(e.target.value)} required />
 
+          {/* Só há escolha quando mais de um canal estiver ligado; senão, aviso simples */}
+          {CHANNELS.filter((c) => available[c.id]).length <= 1 ? (
+            <p className="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-xl p-3">
+              <i className={`${channel === 'whatsapp' ? 'fa-brands fa-whatsapp' : 'fa-regular fa-envelope'} mr-2 text-emerald-700`}></i>
+              {channel === 'whatsapp'
+                ? 'Vamos enviar um código de 6 dígitos para o WhatsApp cadastrado na conta.'
+                : 'Vamos enviar um código de 6 dígitos para o e-mail da conta.'}
+            </p>
+          ) : (
           <fieldset>
             <legend className="text-sm font-semibold text-gray-700 mb-2">Onde quer receber o código?</legend>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {CHANNELS.map((c) => {
+              {CHANNELS.filter((c) => available[c.id]).map((c) => {
                 const enabled = available[c.id];
                 const selected = channel === c.id;
                 return (
@@ -135,6 +145,7 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
               })}
             </div>
           </fieldset>
+          )}
 
           <Turnstile ref={captchaRef} action="recovery" onToken={setCaptchaToken}
             onLoadError={() => setError('Não foi possível carregar a verificação anti-robô. Recarregue a página.')} />
@@ -164,7 +175,7 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
 
           <button type="button" onClick={() => { setStep('request'); setCode(''); setError(''); setInfo(''); }}
             className="w-full text-sm text-emerald-700 hover:text-emerald-800 font-medium">
-            Não recebeu? Pedir outro código (ou trocar entre e-mail e WhatsApp)
+            Não recebeu? Confira o spam ou peça outro código
           </button>
         </form>
       )}

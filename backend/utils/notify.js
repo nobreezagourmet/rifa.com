@@ -23,10 +23,12 @@ const whatsappProvider = () => {
     return null;
 };
 
-// Canais que o site pode oferecer agora
+// Canais que o site pode oferecer agora. O WhatsApp só aparece quando um
+// serviço (Z-API/Evolution) estiver configurado; o e-mail, fora de produção,
+// funciona mesmo sem SMTP (o código sai no console do backend).
 const availableChannels = () => ({
     email: emailConfigured() || !isProduction(),
-    whatsapp: Boolean(whatsappProvider()) || !isProduction(),
+    whatsapp: Boolean(whatsappProvider()),
 });
 
 const unavailable = (channel) => Object.assign(new Error(`Envio por ${channel} não configurado`), { status: 503 });
