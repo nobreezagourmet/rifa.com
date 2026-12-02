@@ -93,7 +93,8 @@ const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
             ))}
           </div>
         )}
-        <p className="text-xs text-gray-400">© {new Date().getFullYear()} Cota Aki · Todos os direitos reservados.</p>
+        {/* Copyright bem separado das logos, no fim da página */}
+        <p className="text-xs text-gray-400 pt-6 mt-6 border-t border-gray-100">© {new Date().getFullYear()} Cota Aki · Todos os direitos reservados.</p>
       </div>
     </footer>
   );

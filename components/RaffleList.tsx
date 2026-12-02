@@ -40,7 +40,7 @@ interface RaffleCardProps {
   onSelect?: (raffle: Raffle, quantity?: number) => void;
   // Card aberto (grande, com os combos)
   highlight?: boolean;
-  // Rifa principal (selo "RIFA PRINCIPAL")
+  // Rifa principal (selo "OFERTA")
   principal?: boolean;
 }
 
@@ -68,7 +68,7 @@ const RaffleCard: React.FC<RaffleCardProps> = ({ raffle, onSelect, highlight = f
         <RaffleImage raffle={raffle} />
         {principal && (
           <span className="absolute top-3 left-3 px-3 py-1 rounded-full text-xs font-extrabold bg-amber-400 text-gray-900 shadow">
-            <i className="fa-solid fa-star mr-1"></i>RIFA PRINCIPAL
+            <i className="fa-solid fa-star mr-1"></i>OFERTA
           </span>
         )}
         <span className={`absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold text-white shadow ${soldOut ? 'bg-gray-500' : 'bg-emerald-500'}`}>
@@ -223,7 +223,7 @@ const CompactRaffleCard: React.FC<{ raffle: Raffle; onSelect?: (raffle: Raffle) 
         <div className="flex flex-wrap items-center gap-2 mb-1">
           {principal && (
             <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-400 text-gray-900">
-              <i className="fa-solid fa-star mr-1"></i>Principal
+              <i className="fa-solid fa-star mr-1"></i>Oferta
             </span>
           )}
           <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full text-white ${soldOut ? 'bg-gray-500' : 'bg-emerald-500'}`}>
