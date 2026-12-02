@@ -11,13 +11,13 @@ interface RaffleListProps {
 const REFRESH_MS = 30000;
 const MAX_COMBOS = 4;
 
-const RaffleImage: React.FC<{ raffle: Raffle }> = ({ raffle }) => {
+const RaffleImage: React.FC<{ raffle: Raffle; compact?: boolean }> = ({ raffle, compact = false }) => {
   const [failed, setFailed] = useState(false);
 
   if (!raffle.imageUrl || failed) {
     return (
       <div className="w-full h-full flex items-center justify-center">
-        <i className="fa-solid fa-ticket text-6xl text-white/80"></i>
+        <i className={`fa-solid fa-ticket text-white/80 ${compact ? 'text-2xl' : 'text-6xl'}`}></i>
       </div>
     );
   }
@@ -148,6 +148,8 @@ interface DrawResult {
   winningNumber: string;
   winnerName: string;
   drawnAt: string;
+  // De onde veio o número (ex.: "Loteria Federal, concurso 5928")
+  drawReference?: string | null;
 }
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
@@ -191,10 +193,50 @@ const ConcludedCard: React.FC<{ result: DrawResult }> = ({ result }) => (
       <p className="text-sm text-gray-600">
         <i className="fa-solid fa-trophy text-amber-500 mr-1"></i>{result.winnerName} · nº <span className="font-mono font-bold text-amber-700">{result.winningNumber}</span>
       </p>
+      {result.drawReference && (
+        <p className="text-xs text-gray-500 truncate"><i className="fa-solid fa-ticket-simple mr-1"></i>{result.drawReference}</p>
+      )}
       <p className="text-xs text-gray-400"><i className="fa-regular fa-calendar mr-1"></i>Sorteada em {new Date(result.drawnAt).toLocaleDateString('pt-BR')}</p>
     </div>
   </article>
 );
+
+// Rifa ativa em formato compacto (mesmo visual das concluídas): a lista
+// continua limpa mesmo com muitas rifas. Tocar abre a página da rifa.
+const CompactRaffleCard: React.FC<{ raffle: Raffle; onSelect?: (raffle: Raffle) => void }> = ({ raffle, onSelect }) => {
+  const soldOut = raffle.availableQuotas <= 0;
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect?.(raffle)}
+      aria-label={`Ver rifa ${raffle.title}`}
+      className="w-full flex gap-4 items-center bg-white border border-gray-200 hover:border-emerald-400 rounded-2xl p-4 shadow-sm text-left transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200"
+    >
+      <div className="w-20 h-20 shrink-0 rounded-xl overflow-hidden bg-gradient-to-br from-emerald-500 to-blue-600">
+        <RaffleImage raffle={raffle} compact />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2 mb-1">
+          <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full text-white ${soldOut ? 'bg-gray-500' : 'bg-emerald-500'}`}>
+            {soldOut ? 'Esgotada' : 'Ativa'}
+          </span>
+          <span className="text-[11px] font-mono text-gray-400">{raffle.formattedId}</span>
+        </div>
+        <h3 className="font-extrabold text-gray-900 leading-snug truncate">{raffle.title}</h3>
+        <p className="text-sm text-gray-600">
+          <span className="font-bold text-emerald-600">{RaffleService.formatPrice(raffle.pricePerQuota)}</span> por cota
+        </p>
+        <div className="flex items-center gap-2 mt-1">
+          <div className="flex-1 bg-gray-100 rounded-full h-1.5 overflow-hidden">
+            <div className={`h-1.5 rounded-full ${RaffleService.getProgressColor(raffle.progressPercentage)}`} style={{ width: `${raffle.progressPercentage}%` }}></div>
+          </div>
+          <span className="text-[11px] text-gray-400 whitespace-nowrap">{raffle.progressPercentage}% vendido</span>
+        </div>
+      </div>
+      <i className="fa-solid fa-chevron-right text-gray-300"></i>
+    </button>
+  );
+};
 
 type ListTab = 'ativas' | 'concluidas';
 
@@ -305,9 +347,9 @@ const RaffleList: React.FC<RaffleListProps> = ({ onRaffleSelect, onLoaded }) => 
           {raffles.length > 1 && (
             <section>
               <h2 className="text-lg font-extrabold text-gray-900 mb-3">Outras rifas</h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {raffles.slice(1).map((raffle) => (
-                  <RaffleCard key={raffle.id} raffle={raffle} onSelect={onRaffleSelect} />
+                  <CompactRaffleCard key={raffle.id} raffle={raffle} onSelect={onRaffleSelect} />
                 ))}
               </div>
             </section>
