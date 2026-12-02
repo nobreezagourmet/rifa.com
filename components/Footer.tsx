@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { AppView, FooterLogo } from '../types';
 import { MIN_AGE } from './AgeGate';
 
@@ -17,6 +17,26 @@ const groupLogos = (logos: FooterLogo[]): [string, FooterLogo[]][] => {
     map.set(key, [...(map.get(key) || []), logo]);
   });
   return [...map.entries()];
+};
+
+// Um selo do rodapé. O tamanho depende do formato da imagem: selos quadrados
+// (ex.: Reclame Aqui) ganham altura; selos largos (ex.: Site Blindado) ganham
+// largura. Assim todos ficam visíveis sem estourar a largura do celular.
+const FooterSeal: React.FC<{ logo: FooterLogo }> = ({ logo }) => {
+  const [wide, setWide] = useState(false);
+  return (
+    <img
+      src={logo.url}
+      alt={logo.name || 'Logo'}
+      title={logo.name || undefined}
+      loading="lazy"
+      onLoad={(e) => {
+        const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+        setWide(h > 0 && w / h > 1.6);
+      }}
+      className={wide ? 'w-[140px] h-auto object-contain' : 'h-20 w-auto max-w-[140px] object-contain'}
+    />
+  );
 };
 
 const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
@@ -50,33 +70,24 @@ const Footer: React.FC<FooterProps> = ({ onNavigate, logos = [] }) => {
           confirmada após o pagamento via PIX. A origem de cada resultado e o horário de encerramento das vendas
           ficam publicados na página de resultados. Imagens meramente ilustrativas. Antes de participar, leia o regulamento.
         </p>
-        {/* Logos/selos do rodapé (painel → Configurações), separados por grupo */}
+        {/* Logos/selos do rodapé (painel → Configurações): grupos lado a lado
+            (também no celular); dentro de cada grupo, um selo embaixo do outro */}
         {groups.length > 0 && (
-          <div className="flex flex-wrap items-start justify-center gap-x-12 gap-y-6 pt-5 border-t border-gray-100">
+          <div className="flex items-start justify-center gap-8 sm:gap-16 pt-6 border-t border-gray-100">
             {groups.map(([title, items]) => (
-              <div key={title || '_'} className="flex flex-col items-center gap-3">
-                {title && <p className="text-sm text-gray-500">{title}</p>}
-                {/* Selos do mesmo grupo lado a lado */}
-                <div className="flex flex-wrap items-center justify-center gap-4">
-                  {items.map((logo) => {
-                    const img = (
-                      <img
-                        src={logo.url}
-                        alt={logo.name || 'Logo'}
-                        title={logo.name || undefined}
-                        loading="lazy"
-                        className="max-h-14 w-auto max-w-[140px] object-contain"
-                      />
-                    );
+              <div key={title || '_'} className="flex flex-col items-center gap-3 min-w-0">
+                {title && <p className="text-sm font-medium text-gray-500">{title}</p>}
+                <div className="flex flex-col items-center gap-3">
+                  {items.map((logo) => (
                     // Selo com link de verificação: abre a página oficial em outra aba
-                    return logo.link ? (
+                    logo.link ? (
                       <a key={logo.id} href={logo.link} target="_blank" rel="noopener noreferrer nofollow" aria-label={logo.name || 'Verificar selo'}>
-                        {img}
+                        <FooterSeal logo={logo} />
                       </a>
                     ) : (
-                      <span key={logo.id}>{img}</span>
-                    );
-                  })}
+                      <span key={logo.id}><FooterSeal logo={logo} /></span>
+                    )
+                  ))}
                 </div>
               </div>
             ))}
