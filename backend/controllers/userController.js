@@ -1,22 +1,45 @@
 const asyncHandler = require('express-async-handler');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const generateToken = require('../utils/generateToken');
 const User = require('../models/User');
-const { accountLock, twoFactorLock } = require('../middleware/security');
-const { checkPassword } = require('../utils/passwordPolicy');
+const {
+    accountLock, twoFactorLock, passwordChangeQuota, emailCodeQuota, recoveryCodeQuota, waitText,
+} = require('../middleware/security');
+const { require2fa } = require('../middleware/authMiddleware');
+const { checkPassword, checkAdminPassword } = require('../utils/passwordPolicy');
 const totp = require('../utils/totp');
 const { audit } = require('../utils/audit');
+const { raiseAlert, downgradeAlerts } = require('../utils/securityAlert');
 const { verifyCaptcha } = require('../utils/captcha');
 const { normalizeCpf, isValidCpf } = require('../utils/cpf');
 const { maskEmail } = require('../utils/mask');
 const notify = require('../utils/notify');
-const crypto = require('crypto');
+// E-mail novo: só caracteres comuns · e-mail de conta antiga (recuperação): regra antiga
+const { EMAIL_REGEX, LEGACY_EMAIL_REGEX } = require('../utils/email');
+const { stripInvisible } = require('../utils/text');
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Nome: sem caracteres invisíveis (disfarce no painel) e com espaços simples
+const cleanName = (value) => (typeof value === 'string' ? stripInvisible(value).trim().replace(/\s+/g, ' ') : '');
+
 // passwordMax (128) vale só no LOGIN: contas antigas podem ter senha longa (o bcrypt
 // compara os mesmos 72 bytes). Senhas NOVAS são limitadas a 72 bytes (passwordPolicy).
 const LIMITS = { name: 100, email: 254, passwordMin: 8, passwordMax: 128 };
 const EMAIL_UNAVAILABLE = 'Não foi possível criar a conta com este e-mail. Se você já tem cadastro, use "Fazer login".';
+
+const envInt = (name, fallback, min, max) => {
+    const n = parseInt(process.env[name], 10);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+};
+// Quantas vezes a senha de uma conta pode ser trocada a cada 24 horas
+// (área do cliente + painel + "Esqueci minha senha", somados)
+const passwordChangesPerDay = (user) => (user.isAdmin
+    ? envInt('ADMIN_PASSWORD_CHANGES_PER_DAY', 2, 1, 20)
+    : envInt('PASSWORD_CHANGES_PER_DAY', 3, 1, 50));
+// Códigos de troca de e-mail que uma conta pode pedir por hora
+const EMAIL_CODES_PER_HOUR = 5;
+// Códigos de recuperação de senha que uma conta recebe por dia (5 códigos x 5 tentativas)
+const RECOVERY_CODES_PER_DAY = 5;
 
 // Hash fixo usado quando o e-mail não existe: o login leva o mesmo tempo
 // nos dois casos, então não dá para descobrir quais e-mails têm conta.
@@ -26,13 +49,17 @@ const DUMMY_HASH = bcrypt.hashSync('senha-inexistente-para-tempo-constante', 12)
 // senão quem se cadastrou com letra maiúscula não consegue logar.
 const normalizeEmail = (email) => (typeof email === 'string' ? email.trim().toLowerCase() : '');
 
-const userPayload = (user) => ({
+// Código do autenticador vindo do formulário (só texto/número, curto)
+const cleanTotp = (value) => (typeof value === 'string' || typeof value === 'number' ? String(value).replace(/\s/g, '').slice(0, 20) : '');
+
+// scope 'admin' = login pelo painel (abre a API do painel); 'site' = site do cliente
+const userPayload = (user, { scope = 'site', mfa = false } = {}) => ({
     _id: user._id,
     name: user.name,
     email: user.email,
     isAdmin: user.isAdmin,
     totpEnabled: Boolean(user.totpEnabled),
-    token: generateToken(user._id, user.isAdmin),
+    token: generateToken(user._id, { isAdmin: user.isAdmin, scope, mfa }),
 });
 
 // Confere o código do app autenticador e grava o passo usado de forma atômica
@@ -50,15 +77,87 @@ const checkTotp = async (user, code) => {
     ).then((r) => r.modifiedCount === 1);
 };
 
-const lockedMessage = (seconds) => `Conta bloqueada temporariamente por excesso de senhas erradas. Tente novamente em ${Math.ceil(seconds / 60)} minuto(s).`;
+// Erro com dados extras para a tela ({ needs2fa: true } mostra o campo do código)
+const httpError = (status, message, extra) => Object.assign(new Error(message), { status, ...(extra ? { extra } : {}) });
 
-// @desc    Login
+// Conta de ADMIN: ações sensíveis (trocar senha ou e-mail, recuperar a conta)
+// exigem também o código do aplicativo autenticador. Sem o código, a resposta
+// pede o código; código errado conta no limite do 2FA e dispara o alarme.
+const requireAdminTotp = async (user, rawCode, req, { context, alertType = 'codigo_2fa_errado' }) => {
+    if (!user.isAdmin) return;
+    if (!user.totpEnabled) {
+        if (require2fa()) throw httpError(403, 'Ative a verificação em duas etapas no painel antes de fazer esta alteração.');
+        return; // desenvolvimento sem 2FA obrigatório
+    }
+    const code = cleanTotp(rawCode);
+    if (!code) throw httpError(400, 'Conta de administrador: digite também o código de 6 dígitos do aplicativo autenticador.', { needs2fa: true });
+    const blocked = await twoFactorLock.remaining(user.email);
+    if (blocked) throw httpError(429, `Muitos códigos errados. Tente novamente em ${waitText(blocked)}.`, { needs2fa: true });
+    if (!(await checkTotp(user, code))) {
+        await twoFactorLock.fail(user.email);
+        audit('2fa_codigo_errado', { user, req, status: 400, detail: context });
+        raiseAlert(alertType, { req, user, detail: `Código do autenticador errado (${context}).` });
+        throw httpError(400, 'Código do autenticador inválido ou já usado. Aguarde o próximo código e tente de novo.', { needs2fa: true });
+    }
+};
+
+// Regras da senha nova: admin tem regra mais forte (12+, maiúscula, minúscula e número)
+const passwordProblem = (user, password) => (user.isAdmin
+    ? checkAdminPassword(password, { email: user.email, name: user.name })
+    : checkPassword(password, { min: LIMITS.passwordMin, email: user.email, name: user.name }));
+
+// Controle da QUANTIDADE de trocas de senha: cada conta troca a senha no máximo
+// N vezes a cada 24 h. Passou disso = alguém insistindo na conta: bloqueia e
+// dispara o alarme (crítico se for a conta de um administrador).
+const consumePasswordChange = async (user, req, how) => {
+    const max = passwordChangesPerDay(user);
+    const quota = await passwordChangeQuota.take(String(user._id), max);
+    if (quota.allowed) return;
+    const hours = Math.max(1, Math.ceil(quota.retryAfter / 3600));
+    audit('troca_senha_bloqueada', { user, req, status: 429, detail: `${quota.count}ª troca em 24 h (${how})` });
+    raiseAlert('limite_troca_senha', {
+        req,
+        user,
+        severity: user.isAdmin ? 'critico' : 'medio',
+        detail: `${quota.count}ª tentativa de trocar a senha em 24 horas (${how}). Limite: ${max} por dia.`,
+    });
+    throw httpError(429, `Por segurança, a senha desta conta só pode ser trocada ${max} vez(es) a cada 24 horas. Tente novamente em ${hours} hora(s). Se não foi você que tentou, fale com a nossa equipe.`);
+};
+
+// Senha trocada: auditoria, alarme (admin) e e-mail de aviso para o dono da conta
+const afterPasswordChanged = (user, req, action, how) => {
+    audit(action, { user, req, status: 200, detail: how });
+    if (user.isAdmin) {
+        raiseAlert('senha_admin_alterada', { req, user, detail: `Senha trocada ${how}. Se não foi você: recupere a conta, troque a senha e o 2FA.` });
+    }
+    notify.sendPasswordChangedNotice({ to: user.email, name: user.name, how })
+        .catch((error) => console.error(`[senha] falha ao avisar ${maskEmail(user.email)} da troca de senha: ${error.message}`));
+};
+
+// Admin: guarda (em hash) os IPs dos logins no painel; IP novo gera um aviso
+const ipHash = (ip) => crypto.createHmac('sha256', process.env.JWT_SECRET).update(`ip:${ip}`).digest('hex').slice(0, 32);
+const rememberAdminIp = async (user, req) => {
+    const hashValue = ipHash(String(req.ip || ''));
+    const doc = await User.findById(user._id).select('+adminLoginIps');
+    const known = (doc && doc.adminLoginIps) || [];
+    if (known.includes(hashValue)) return;
+    if (known.length) {
+        raiseAlert('novo_ip_admin', { req, user, detail: `Login no painel a partir de ${req.ip}. Se não foi você, troque a senha e o 2FA agora.` });
+    }
+    await User.updateOne({ _id: user._id }, { $set: { adminLoginIps: [...known, hashValue].slice(-10) } });
+};
+
+const lockedMessage = (seconds) => `Conta bloqueada temporariamente por excesso de senhas erradas. Tente novamente em ${waitText(seconds)} ou use "Esqueci minha senha".`;
+
+// @desc    Login (site do cliente, ou painel admin com { panel: 'admin' })
 // @route   POST /api/auth/login
 // @access  Public (com limite de tentativas)
 const authUser = asyncHandler(async (req, res) => {
     const email = normalizeEmail(req.body.email);
     const { password } = req.body;
-    const code = typeof req.body.code === 'string' || typeof req.body.code === 'number' ? String(req.body.code).slice(0, 20) : '';
+    const code = cleanTotp(req.body.code);
+    // Login pelo painel administrativo: só contas de admin recebem esse login
+    const panel = req.body.panel === 'admin';
 
     if (!email || email.length > LIMITS.email || typeof password !== 'string' || !password || password.length > LIMITS.passwordMax) {
         res.status(400);
@@ -82,6 +181,7 @@ const authUser = asyncHandler(async (req, res) => {
             if (!codeVerified) {
                 await twoFactorLock.fail(email);
                 audit('login_falhou', { user, req, status: 429, detail: 'código 2FA inválido durante bloqueio' });
+                raiseAlert('codigo_2fa_errado', { req, user, detail: 'Login com a conta bloqueada: senha certa e código do autenticador errado.' });
             }
         }
         if (!codeVerified) {
@@ -92,8 +192,20 @@ const authUser = asyncHandler(async (req, res) => {
     }
 
     if (!user || !ok) {
-        await accountLock.fail(email);
-        if (user && user.isAdmin) audit('login_falhou', { user, req, status: 401, detail: 'senha errada' });
+        const failures = await accountLock.fail(email);
+        if (user && user.isAdmin) {
+            audit('login_falhou', { user, req, status: 401, detail: 'senha errada' });
+            raiseAlert('senha_errada_admin', { req, user, detail: `Login com senha errada (${failures}ª falha nesta conta em 30 min).` });
+        }
+        if (failures === accountLock.max) {
+            raiseAlert('conta_bloqueada', {
+                req,
+                user,
+                email,
+                severity: user && user.isAdmin ? 'critico' : 'alto',
+                detail: `${failures} senhas erradas em 30 min: a conta ficou bloqueada por 30 min.`,
+            });
+        }
         res.status(401);
         throw new Error('E-mail ou senha inválidos');
     }
@@ -101,6 +213,14 @@ const authUser = asyncHandler(async (req, res) => {
     if (user.status === 'suspended') {
         res.status(403);
         throw new Error('Conta suspensa');
+    }
+
+    // Painel admin: conta de cliente (mesmo com a senha certa) não recebe login do painel
+    if (panel && !user.isAdmin) {
+        audit('login_painel_negado', { user, req, status: 403 });
+        raiseAlert('painel_conta_cliente', { req, user, detail: 'Senha certa, mas a conta não é de administrador.' });
+        res.status(403);
+        throw new Error('Esta conta não tem acesso ao painel administrativo.');
     }
 
     // Verificação em duas etapas: senha certa ainda não basta
@@ -112,12 +232,13 @@ const authUser = asyncHandler(async (req, res) => {
         const blocked2fa = await twoFactorLock.remaining(email);
         if (blocked2fa) {
             res.setHeader('Retry-After', String(blocked2fa));
-            return res.status(429).json({ success: false, needs2fa: true, message: `Muitos códigos errados. Tente novamente em ${Math.ceil(blocked2fa / 60)} minuto(s).` });
+            return res.status(429).json({ success: false, needs2fa: true, message: `Muitos códigos errados. Tente novamente em ${waitText(blocked2fa)}.` });
         }
         if (!(await checkTotp(user, code))) {
             await accountLock.fail(email);
-            await twoFactorLock.fail(email);
+            const failures2fa = await twoFactorLock.fail(email);
             audit('login_falhou', { user, req, status: 401, detail: 'código 2FA inválido' });
+            raiseAlert('codigo_2fa_errado', { req, user, detail: `Senha certa + código do autenticador errado (${failures2fa}ª vez em 30 min). Quem está tentando já TEM a senha.` });
             return res.status(401).json({ success: false, needs2fa: true, message: 'Código inválido ou já usado. Aguarde o próximo código e tente de novo.' });
         }
     }
@@ -131,16 +252,27 @@ const authUser = asyncHandler(async (req, res) => {
         await user.save();
     }
 
-    if (user.isAdmin) audit('login', { user, req, status: 200, detail: user.totpEnabled ? 'com 2FA' : 'SEM 2FA' });
+    if (user.isAdmin) {
+        audit('login', { user, req, status: 200, detail: `${panel ? 'painel' : 'site'} · ${user.totpEnabled ? 'com 2FA' : 'SEM 2FA'}` });
+        // Senha/código errados logo antes, do MESMO IP, e agora o login certo: quase
+        // sempre é o próprio admin digitando errado. O alarme fica na lista, sem sirene.
+        downgradeAlerts({
+            types: ['senha_errada_admin', 'codigo_2fa_errado'],
+            ip: req.ip,
+            userId: user._id,
+            note: 'Logo depois, o login deu certo a partir do mesmo IP: provavelmente foi você digitando errado. Se não foi, troque a senha.',
+        });
+        if (panel) rememberAdminIp(user, req).catch((error) => console.error('[login] falha ao registrar o IP do admin:', error.message));
+    }
 
-    res.json({ success: true, data: userPayload(user) });
+    res.json({ success: true, data: userPayload(user, { scope: panel ? 'admin' : 'site', mfa: has2fa }) });
 });
 
 // @desc    Cadastro
 // @route   POST /api/auth/register
 // @access  Public (com limite de cadastros por IP)
 const registerUser = asyncHandler(async (req, res) => {
-    const name = typeof req.body.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ') : '';
+    const name = cleanName(req.body.name);
     const email = normalizeEmail(req.body.email);
     const phone = typeof req.body.phone === 'string' ? req.body.phone.replace(/\D/g, '') : '';
     const cpf = typeof req.body.cpf === 'string' ? normalizeCpf(req.body.cpf) : '';
@@ -239,7 +371,7 @@ const PROFILE_SELECT = '+cpf +pendingEmail +pendingEmailExpires';
 
 // Confere a senha atual em ações sensíveis, com o mesmo bloqueio por
 // excesso de erros do login (não dá para descobrir a senha por aqui).
-const confirmCurrentPassword = async (user, password, res) => {
+const confirmCurrentPassword = async (user, password, req, res) => {
     const locked = await accountLock.remaining(user.email);
     if (locked) {
         res.setHeader('Retry-After', String(locked));
@@ -251,7 +383,12 @@ const confirmCurrentPassword = async (user, password, res) => {
         throw new Error('Digite sua senha atual para confirmar a alteração');
     }
     if (password.length > LIMITS.passwordMax || !(await user.matchPassword(password))) {
-        await accountLock.fail(user.email);
+        const failures = await accountLock.fail(user.email);
+        // Admin logado errando a própria senha: pode ser alguém com a sessão roubada tentando adivinhar
+        if (user.isAdmin) raiseAlert('senha_errada_admin', { req, user, detail: `Senha atual errada ao tentar alterar a conta (${failures}ª falha em 30 min).` });
+        if (failures === accountLock.max) {
+            raiseAlert('conta_bloqueada', { req, user, severity: user.isAdmin ? 'critico' : 'alto', detail: `${failures} senhas erradas em 30 min (área da conta): bloqueada por 30 min.` });
+        }
         res.status(400);
         throw new Error('Senha atual incorreta');
     }
@@ -274,10 +411,11 @@ const getMyProfile = asyncHandler(async (req, res) => {
 //          CPF (vai no PIX): pede a senha atual.
 //          E-mail (é o login): pede a senha atual E um código enviado ao e-mail
 //          novo; só troca depois de confirmado (POST /api/auth/me/email/confirm).
+//          Conta de admin: trocar o e-mail pede também o código do autenticador.
 // @route   PUT /api/auth/me
 // @access  Private
 const updateMyProfile = asyncHandler(async (req, res) => {
-    const user = await User.findById(req.user._id).select(`${PROFILE_SELECT} +password +pendingEmailSentAt`);
+    const user = await User.findById(req.user._id).select(`${PROFILE_SELECT} +password +pendingEmailSentAt +totpSecret +totpLastStep`);
     if (!user) {
         res.status(404);
         throw new Error('Conta não encontrada');
@@ -286,7 +424,7 @@ const updateMyProfile = asyncHandler(async (req, res) => {
     const changes = {};
 
     if (body.name !== undefined) {
-        const name = typeof body.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : '';
+        const name = cleanName(body.name);
         if (name.length < 2 || name.length > LIMITS.name || /[<>]/.test(name)) {
             res.status(400);
             throw new Error(`Nome inválido (de 2 a ${LIMITS.name} caracteres, sem < ou >)`);
@@ -303,11 +441,14 @@ const updateMyProfile = asyncHandler(async (req, res) => {
     }
     if (body.email !== undefined) {
         const email = normalizeEmail(body.email);
-        if (email.length > LIMITS.email || !EMAIL_REGEX.test(email)) {
-            res.status(400);
-            throw new Error('E-mail inválido');
+        // Só o e-mail NOVO passa pela regra nova (o atual pode ser de uma conta antiga)
+        if (email !== user.email) {
+            if (email.length > LIMITS.email || !EMAIL_REGEX.test(email)) {
+                res.status(400);
+                throw new Error('E-mail inválido');
+            }
+            changes.email = email;
         }
-        if (email !== user.email) changes.email = email;
     }
     if (body.cpf !== undefined && body.cpf !== '') {
         if (typeof body.cpf !== 'string' || !isValidCpf(body.cpf)) {
@@ -323,7 +464,11 @@ const updateMyProfile = asyncHandler(async (req, res) => {
     }
 
     if (changes.email || changes.cpf) {
-        await confirmCurrentPassword(user, body.currentPassword, res);
+        await confirmCurrentPassword(user, body.currentPassword, req, res);
+    }
+    // O e-mail é o canal de recuperação da conta: no admin, trocar exige também o 2FA
+    if (changes.email) {
+        await requireAdminTotp(user, body.totpCode, req, { context: 'troca de e-mail' });
     }
     if (changes.email && await User.exists({ email: changes.email, _id: { $ne: user._id } })) {
         res.status(400);
@@ -343,6 +488,16 @@ const updateMyProfile = asyncHandler(async (req, res) => {
             if (!notify.availableChannels().email) {
                 res.status(503);
                 throw new Error('A troca de e-mail está indisponível no momento. Tente mais tarde.');
+            }
+            // Cada conta pede no máximo N códigos por hora: ninguém usa o site para
+            // mandar e-mail em massa para endereços de outras pessoas.
+            const quota = await emailCodeQuota.take(String(user._id), EMAIL_CODES_PER_HOUR);
+            if (!quota.allowed) {
+                if (quota.count === EMAIL_CODES_PER_HOUR + 1) {
+                    raiseAlert('limite_codigo_email', { req, user, detail: `Mais de ${EMAIL_CODES_PER_HOUR} códigos de troca de e-mail pedidos em 1 hora (o último para ${newEmail}).` });
+                }
+                res.status(429);
+                throw new Error(`Você pediu muitos códigos de troca de e-mail. Tente novamente em ${Math.ceil(quota.retryAfter / 60)} minuto(s).`);
             }
             const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
             try {
@@ -380,31 +535,39 @@ const updateMyProfile = asyncHandler(async (req, res) => {
 // @route   POST /api/auth/me/email/confirm   body: { code }
 // @access  Private
 const confirmEmailChange = asyncHandler(async (req, res) => {
-    const user = await User.findById(req.user._id)
-        .select(`${PROFILE_SELECT} +pendingEmailCodeHash +pendingEmailAttempts`);
-    if (!user) {
-        res.status(404);
-        throw new Error('Conta não encontrada');
-    }
     const code = typeof req.body.code === 'string' ? req.body.code.replace(/\D/g, '') : '';
     const invalid = 'Código inválido ou expirado. Peça a troca de e-mail de novo.';
 
-    if (!user.pendingEmail || !user.pendingEmailCodeHash || !user.pendingEmailExpires || user.pendingEmailExpires < new Date()
-        || user.pendingEmailAttempts >= EMAIL_CHANGE_MAX_ATTEMPTS) {
-        res.status(400);
-        throw new Error(invalid);
-    }
     if (code.length !== 6) {
         res.status(400);
         throw new Error('Digite o código de 6 dígitos enviado ao novo e-mail');
     }
 
+    // Reserva UMA tentativa de forma atômica ANTES de conferir o código: vários
+    // pedidos disparados ao mesmo tempo não conseguem testar mais de 5 códigos.
+    const user = await User.findOneAndUpdate(
+        {
+            _id: req.user._id,
+            pendingEmail: { $ne: null },
+            pendingEmailCodeHash: { $ne: null },
+            pendingEmailExpires: { $gt: new Date() },
+            pendingEmailAttempts: { $lt: EMAIL_CHANGE_MAX_ATTEMPTS },
+        },
+        { $inc: { pendingEmailAttempts: 1 } },
+        { new: true }
+    ).select(`${PROFILE_SELECT} +pendingEmailCodeHash +pendingEmailAttempts`);
+    if (!user) {
+        res.status(400);
+        throw new Error(invalid);
+    }
+
     const expected = Buffer.from(user.pendingEmailCodeHash);
     const received = Buffer.from(hashEmailChangeCode(user._id, user.pendingEmail, code));
     if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
-        const updated = await User.findOneAndUpdate({ _id: user._id }, { $inc: { pendingEmailAttempts: 1 } }, { new: true })
-            .select('+pendingEmailAttempts');
-        const left = EMAIL_CHANGE_MAX_ATTEMPTS - (updated ? updated.pendingEmailAttempts : EMAIL_CHANGE_MAX_ATTEMPTS);
+        const left = EMAIL_CHANGE_MAX_ATTEMPTS - user.pendingEmailAttempts;
+        if (left <= 0) {
+            raiseAlert('codigo_email_forca_bruta', { req, user, detail: `${EMAIL_CHANGE_MAX_ATTEMPTS} códigos errados para confirmar o e-mail ${user.pendingEmail}: o código foi invalidado.` });
+        }
         res.status(400);
         throw new Error(left > 0 ? `Código incorreto. Você ainda tem ${left} tentativa(s).` : invalid);
     }
@@ -436,6 +599,9 @@ const confirmEmailChange = asyncHandler(async (req, res) => {
     }
 
     audit('email_alterado', { user, req, status: 200, detail: `${maskEmail(oldEmail)} → ${maskEmail(newEmail)} (confirmado por código)` });
+    if (user.isAdmin) {
+        raiseAlert('email_admin_alterado', { req, user, detail: `${oldEmail} → ${newEmail} (confirmado por código). Se não foi você, a conta de administrador foi tomada.` });
+    }
     // Aviso para o e-mail antigo (se a troca não foi do dono, ele fica sabendo)
     notify.sendEmailChangedNotice({ to: oldEmail, name: user.name, newEmail })
         .catch((error) => console.error(`[troca de e-mail] falha ao avisar o e-mail antigo ${maskEmail(oldEmail)}: ${error.message}`));
@@ -454,18 +620,20 @@ const cancelEmailChange = asyncHandler(async (req, res) => {
     res.json({ success: true, message: 'Troca de e-mail cancelada', data: profilePayload(user) });
 });
 
-// @desc    Troca a senha do cliente logado. Os logins em outros aparelhos
-//          deixam de valer; quem trocou recebe um login novo.
-// @route   PUT /api/auth/me/password
+// @desc    Troca a senha da conta logada (cliente pelo site; admin pelo painel ou
+//          pelo site). Os logins em outros aparelhos deixam de valer; quem trocou
+//          recebe um login novo. Admin: senha atual + código do autenticador.
+//          Toda conta tem um limite de trocas por dia.
+// @route   PUT /api/auth/me/password   body: { currentPassword, newPassword, totpCode? }
 // @access  Private
 const changeMyPassword = asyncHandler(async (req, res) => {
-    const user = await User.findById(req.user._id).select('+password');
+    const user = await User.findById(req.user._id).select('+password +totpSecret +totpLastStep');
     if (!user) {
         res.status(404);
         throw new Error('Conta não encontrada');
     }
-    const { currentPassword, newPassword } = req.body || {};
-    await confirmCurrentPassword(user, currentPassword, res);
+    const { currentPassword, newPassword, totpCode } = req.body || {};
+    await confirmCurrentPassword(user, currentPassword, req, res);
 
     if (typeof newPassword !== 'string') {
         res.status(400);
@@ -475,17 +643,26 @@ const changeMyPassword = asyncHandler(async (req, res) => {
         res.status(400);
         throw new Error('A nova senha precisa ser diferente da atual');
     }
-    const weak = checkPassword(newPassword, { min: LIMITS.passwordMin, email: user.email, name: user.name });
+    const weak = passwordProblem(user, newPassword);
     if (weak) {
         res.status(400);
         throw new Error(weak);
     }
 
+    const panel = Boolean(req.auth && req.auth.scope === 'admin' && user.isAdmin);
+    const how = panel ? 'pelo painel administrativo' : 'pela área do cliente';
+    await requireAdminTotp(user, totpCode, req, { context: `troca de senha ${how}` });
+    await consumePasswordChange(user, req, how);
+
     user.password = newPassword; // o model gera o hash e marca passwordChangedAt
     await user.save();
-    audit('senha_alterada', { user, req, status: 200, detail: 'pela área do cliente' });
+    afterPasswordChanged(user, req, 'senha_alterada', how);
 
-    res.json({ success: true, message: 'Senha alterada. Os outros aparelhos foram desconectados.', data: userPayload(user) });
+    res.json({
+        success: true,
+        message: 'Senha alterada. Os outros aparelhos foram desconectados.',
+        data: userPayload(user, { scope: panel ? 'admin' : 'site', mfa: Boolean(req.auth && req.auth.mfa) }),
+    });
 });
 
 // ---------- Recuperação de conta ("Esqueci minha senha") ----------
@@ -515,7 +692,7 @@ const requestRecovery = asyncHandler(async (req, res) => {
     const email = normalizeEmail(req.body.email);
     const channel = req.body.channel === 'whatsapp' ? 'whatsapp' : req.body.channel === 'email' ? 'email' : null;
 
-    if (!email || email.length > LIMITS.email || !EMAIL_REGEX.test(email)) {
+    if (!email || email.length > LIMITS.email || !LEGACY_EMAIL_REGEX.test(email)) {
         res.status(400);
         throw new Error('Informe o e-mail da sua conta');
     }
@@ -536,8 +713,26 @@ const requestRecovery = asyncHandler(async (req, res) => {
     // Admin só recupera pelo site se tiver 2FA ligado: depois de trocar a senha
     // ele ainda precisa do código do autenticador para entrar, então quem tomar
     // o e-mail do admin não chega ao painel. Admin sem 2FA: npm run create-admin.
-    const eligible = user && (!user.isAdmin || user.totpEnabled) && user.status !== 'suspended'
+    let eligible = user && (!user.isAdmin || user.totpEnabled) && user.status !== 'suspended'
         && !(user.resetCodeSentAt && Date.now() - user.resetCodeSentAt.getTime() < RESET_RESEND_SECONDS * 1000);
+
+    // No máximo N códigos por conta por dia (de qualquer IP): ninguém fica pedindo
+    // código novo o mês inteiro para ir "chutando". Resposta continua igual.
+    if (eligible) {
+        const quota = await recoveryCodeQuota.take(String(user._id), RECOVERY_CODES_PER_DAY);
+        if (!quota.allowed) {
+            eligible = false;
+            console.warn(`[recuperação] limite diário de códigos atingido para ${maskEmail(user.email)}: pedido ignorado`);
+            if (quota.count === RECOVERY_CODES_PER_DAY + 1) {
+                raiseAlert('recuperacao_abuso', {
+                    req,
+                    user,
+                    severity: user.isAdmin ? 'alto' : 'medio',
+                    detail: `Mais de ${RECOVERY_CODES_PER_DAY} pedidos de código de recuperação em 24 h para esta conta: novos pedidos estão sendo ignorados.`,
+                });
+            }
+        }
+    }
 
     if (eligible) {
         const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
@@ -553,8 +748,12 @@ const requestRecovery = asyncHandler(async (req, res) => {
         notify.sendRecoveryCode({ channel, user, code, minutes: RESET_MINUTES })
             .then(() => console.log(`[recuperação] código enviado por ${channel} para ${maskEmail(user.email)}`))
             .catch((error) => console.error(`[recuperação] falha ao enviar por ${channel} para ${maskEmail(user.email)}: ${error.message}`));
+        if (user.isAdmin) {
+            raiseAlert('recuperacao_admin', { req, user, detail: `Código de recuperação enviado por ${channel}. Se não foi você que pediu, alguém está tentando entrar na conta de administrador.` });
+        }
     } else if (user && user.isAdmin && !user.totpEnabled) {
         console.warn(`[recuperação] pedido para conta de admin SEM 2FA ${maskEmail(email)} ignorado (ative o 2FA no painel ou use npm run create-admin)`);
+        raiseAlert('recuperacao_admin', { req, user, detail: 'Pedido ignorado: a conta de administrador está sem 2FA (só recupera pelo terminal).' });
     }
 
     // Resposta sempre igual (exista a conta ou não). O motivo de cada pedido
@@ -562,22 +761,35 @@ const requestRecovery = asyncHandler(async (req, res) => {
     res.json({ success: true, message: RECOVERY_SENT });
 });
 
-// @desc    Confere o código e define a senha nova (já entra na conta)
-// @route   POST /api/auth/recovery/reset
+// @desc    Confere o código e define a senha nova (já entra na conta).
+//          Admin: também o código do autenticador (quem tomou só o e-mail do
+//          admin não troca a senha dele), e depois entra pelo login normal.
+// @route   POST /api/auth/recovery/reset   body: { email, code, newPassword, totpCode? }
 // @access  Public (limite por IP e por e-mail)
 const resetPasswordWithCode = asyncHandler(async (req, res) => {
     const email = normalizeEmail(req.body.email);
     const code = typeof req.body.code === 'string' ? req.body.code.replace(/\D/g, '') : '';
     const { newPassword } = req.body;
 
-    if (!email || code.length !== 6) {
+    if (!email || email.length > LIMITS.email || code.length !== 6) {
         res.status(400);
         throw new Error('Informe o e-mail e o código de 6 dígitos');
     }
 
-    const user = await User.findOne({ email }).select('+password +resetCodeHash +resetCodeExpires +resetCodeAttempts');
-    if (!user || (user.isAdmin && !user.totpEnabled) || !user.resetCodeHash || !user.resetCodeExpires || user.resetCodeExpires < new Date()
-        || user.resetCodeAttempts >= RESET_MAX_ATTEMPTS) {
+    // Reserva UMA tentativa de forma atômica ANTES de conferir o código: vários
+    // pedidos ao mesmo tempo não conseguem testar mais de 5 códigos (antes, a
+    // contagem vinha depois da conferência e pedidos em paralelo furavam o limite).
+    const user = await User.findOneAndUpdate(
+        {
+            email,
+            resetCodeHash: { $ne: null },
+            resetCodeExpires: { $gt: new Date() },
+            resetCodeAttempts: { $lt: RESET_MAX_ATTEMPTS },
+        },
+        { $inc: { resetCodeAttempts: 1 } },
+        { new: true }
+    ).select('+password +resetCodeHash +resetCodeExpires +resetCodeAttempts +totpSecret +totpLastStep');
+    if (!user || (user.isAdmin && !user.totpEnabled)) {
         res.status(400);
         throw new Error(RESET_INVALID);
     }
@@ -585,26 +797,34 @@ const resetPasswordWithCode = asyncHandler(async (req, res) => {
     const expected = Buffer.from(user.resetCodeHash);
     const received = Buffer.from(hashResetCode(user._id, code));
     if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
-        // Conta a tentativa de forma atômica; na 5ª o código deixa de valer
-        const updated = await User.findOneAndUpdate(
-            { _id: user._id },
-            { $inc: { resetCodeAttempts: 1 } },
-            { new: true }
-        ).select('+resetCodeAttempts');
-        const left = RESET_MAX_ATTEMPTS - (updated ? updated.resetCodeAttempts : RESET_MAX_ATTEMPTS);
+        const left = RESET_MAX_ATTEMPTS - user.resetCodeAttempts;
+        if (left <= 0) {
+            raiseAlert('codigo_recuperacao_forca_bruta', {
+                req,
+                user,
+                severity: user.isAdmin ? 'critico' : 'alto',
+                detail: `${RESET_MAX_ATTEMPTS} códigos de recuperação errados: o código foi invalidado.`,
+            });
+        }
         res.status(400);
         throw new Error(left > 0 ? `Código incorreto. Você ainda tem ${left} tentativa(s).` : RESET_INVALID);
     }
+    // Código certo: esta tentativa não conta (a pessoa pode corrigir a senha nova ou o 2FA)
+    await User.updateOne({ _id: user._id, resetCodeAttempts: { $gt: 0 } }, { $inc: { resetCodeAttempts: -1 } });
 
     if (typeof newPassword !== 'string') {
         res.status(400);
         throw new Error('Informe a nova senha');
     }
-    const weak = checkPassword(newPassword, { min: LIMITS.passwordMin, email: user.email, name: user.name });
+    const weak = passwordProblem(user, newPassword);
     if (weak) {
         res.status(400);
         throw new Error(weak);
     }
+
+    const how = 'pela recuperação de conta ("Esqueci minha senha")';
+    await requireAdminTotp(user, req.body.totpCode, req, { context: 'recuperação de senha pelo e-mail', alertType: 'recuperacao_admin_sem_2fa' });
+    await consumePasswordChange(user, req, how);
 
     user.password = newPassword; // hash + passwordChangedAt (derruba as sessões antigas)
     user.resetCodeHash = null;
@@ -612,7 +832,7 @@ const resetPasswordWithCode = asyncHandler(async (req, res) => {
     user.resetCodeAttempts = 0;
     await user.save();
     await accountLock.success(user.email);
-    audit('senha_recuperada', { user, req, status: 200, detail: 'código de recuperação' });
+    afterPasswordChanged(user, req, 'senha_recuperada', how);
 
     // Admin NÃO entra direto: precisa fazer login com a senha nova + código do 2FA
     if (user.isAdmin) {

@@ -8,6 +8,9 @@ const { httpError, escapeRegex } = require('../utils/http');
 const { SUBJECTS } = SupportTicket;
 const { verifyCaptcha } = require('../utils/captcha');
 const { audit } = require('../utils/audit');
+// Mesma regra do cadastro: e-mail só com caracteres comuns (nada de < > " ')
+const { EMAIL_REGEX } = require('../utils/email');
+const { stripInvisible } = require('../utils/text');
 
 const SUBJECT_LABELS = {
     pagamento: 'Pagamento / PIX',
@@ -20,13 +23,13 @@ const SUBJECT_LABELS = {
 };
 const STATUS_LABELS = { aberto: 'Aguardando resposta da equipe', respondido: 'Respondido', fechado: 'Encerrado' };
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MSG_MIN = 20;
 const MSG_MAX = 500;
 const REPLY_MAX = 2000;
 
-const clean = (v, max) => (typeof v === 'string' ? v.trim().replace(/[ \t]+/g, ' ').slice(0, max) : '');
-const cleanText = (v, max) => (typeof v === 'string' ? v.replace(/\r\n/g, '\n').trim().slice(0, max + 1) : '');
+// Sem caracteres invisíveis (ex.: inversão de texto U+202E para disfarçar nome/mensagem no painel)
+const clean = (v, max) => (typeof v === 'string' ? stripInvisible(v).trim().replace(/[ \t]+/g, ' ').slice(0, max) : '');
+const cleanText = (v, max) => (typeof v === 'string' ? stripInvisible(v.replace(/\r\n/g, '\n')).trim().slice(0, max + 1) : '');
 const newProtocol = () => {
     const d = new Date();
     const ymd = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
@@ -103,7 +106,8 @@ const createTicket = asyncHandler(async (req, res) => {
     }
     if (socialName && (socialName.length > 100 || /[<>]/.test(socialName))) throw httpError(400, 'Nome social inválido');
     if (!email && !phone) throw httpError(400, 'Informe um telefone ou e-mail para receber a resposta');
-    if (email && (email.length > 254 || !EMAIL_REGEX.test(email))) throw httpError(400, 'E-mail inválido');
+    // O e-mail da própria conta sempre vale (contas antigas podem ter formato fora da regra nova)
+    if (email && email !== req.user.email && (email.length > 254 || !EMAIL_REGEX.test(email))) throw httpError(400, 'E-mail inválido');
     if (phone && (phone.length < 10 || phone.length > 11)) throw httpError(400, 'Telefone inválido (use DDD + número)');
     if (!SUBJECTS.includes(subject)) throw httpError(400, 'Selecione o assunto');
     checkText(message, MSG_MIN, MSG_MAX);

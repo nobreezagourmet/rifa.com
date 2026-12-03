@@ -12,7 +12,14 @@ if not exist "backend\.env" (
 )
 
 call :ligar 5000 "Cota Aki BACKEND 5000 - NAO FECHE" "backend" "npm start"
-call :ligar 5056 "Cota Aki SIMULADOR PIX 5056 - NAO FECHE" "backend" "node dev\payment-simulator.js"
+REM O simulador de PIX so liga no modo de teste (ALPHAHUB_API_URL apontando para ele).
+REM Com o gateway de verdade ele ficaria desligado de qualquer jeito.
+findstr /r /c:"^ALPHAHUB_API_URL=http://127.0.0.1:5056" /c:"^ALPHAHUB_API_URL=http://localhost:5056" "backend\.env" >nul
+if %errorlevel%==0 (
+  call :ligar 5056 "Cota Aki SIMULADOR PIX 5056 - NAO FECHE" "backend" "node dev\payment-simulator.js"
+) else (
+  echo - Simulador de PIX desligado: o backend usa o gateway PIX de verdade.
+)
 call :ligar 3000 "Cota Aki SITE 3000 - NAO FECHE" "." "npm run dev"
 
 echo.

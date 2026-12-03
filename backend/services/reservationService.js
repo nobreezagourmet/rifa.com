@@ -9,9 +9,16 @@ const RESERVATION_MINUTES = Math.max(5, parseInt(process.env.RESERVATION_MINUTES
 const reservationMs = () => RESERVATION_MINUTES * 60 * 1000;
 
 // Devolve ao estoque as cotas reservadas de um pedido (somente as que ainda
-// estão reservadas para o mesmo dono — nada que já foi pago é tocado).
+// estão reservadas para ESTE pedido — nada que já foi pago é tocado, nem a
+// reserva de um pedido mais novo do mesmo cliente com números repetidos).
 const releaseOrderQuotas = (order, session) => Quota.updateMany(
-    { raffleId: order.raffleId, number: { $in: order.numbers }, status: 'reserved', ownerId: order.userId },
+    {
+        raffleId: order.raffleId,
+        number: { $in: order.numbers },
+        status: 'reserved',
+        ownerId: order.userId,
+        $or: [{ orderId: order._id }, { orderId: { $exists: false } }],
+    },
     { $set: { status: 'available' }, $unset: { ownerId: 1, reservationTimestamp: 1, orderId: 1 } },
     { session }
 );
@@ -35,6 +42,22 @@ const closeOrder = async (orderId, newStatus) => {
     } finally {
         await session.endSession();
     }
+};
+
+// Cancela todos os PIX ainda não pagos de uma rifa e solta as reservas.
+// Usado quando as vendas fecham: quem pagar depois disso vai para o reembolso
+// (ninguém "segura" números para pagar só se ganhar).
+const cancelPendingOrders = async (raffleId) => {
+    const pending = await Order.find({ raffleId, status: 'pending' }).select('_id');
+    let cancelled = 0;
+    for (const { _id } of pending) {
+        try {
+            if (await closeOrder(_id, 'cancelled')) cancelled += 1;
+        } catch (error) {
+            console.error(`[vendas] falha ao cancelar o pedido ${_id}:`, error.message);
+        }
+    }
+    return cancelled;
 };
 
 // Expira os pedidos vencidos e solta reservas antigas sem pedido
@@ -70,4 +93,7 @@ const startReservationJanitor = () => {
     timer.unref();
 };
 
-module.exports = { RESERVATION_MINUTES, reservationMs, closeOrder, releaseOrderQuotas, expireReservations, startReservationJanitor };
+module.exports = {
+    RESERVATION_MINUTES, reservationMs, closeOrder, releaseOrderQuotas, expireReservations, startReservationJanitor,
+    cancelPendingOrders,
+};

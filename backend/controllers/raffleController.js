@@ -7,6 +7,7 @@ const Order = require('../models/Order');
 const { deleteImage } = require('../middleware/uploadMiddleware');
 const { toPublicUrl } = require('../utils/publicUrl');
 const { maxPerOrder } = require('../services/orderLimits');
+const { cancelPendingOrders } = require('../services/reservationService');
 const { audit } = require('../utils/audit');
 
 // Ordem das rifas no site e no painel: a principal primeiro, depois a ordem
@@ -103,7 +104,8 @@ const formatRaffle = (raffle, req, { includePrivate = false, counts, winner } = 
         salesClosedAt: raffle.salesClosedAt || null,
         featured: Boolean(raffle.featured),
         displayOrder: raffle.displayOrder || 0,
-        // Concurso da Loteria Federal que define o resultado e quando é o sorteio
+        // Concurso da Loteria Federal e data/hora do sorteio: só informativo
+        // (as vendas fecham quando o admin desativa a rifa; o vencedor é lançado por ele)
         federalContest: raffle.federalContest || null,
         drawDate: raffle.drawDate || null,
     };
@@ -171,17 +173,30 @@ const toggleRaffleStatus = asyncHandler(async (req, res) => {
         throw new Error('Esta rifa já foi sorteada e está encerrada');
     }
 
-    raffle.isActive = !raffle.isActive;
-    raffle.status = raffle.isActive ? 'active' : 'inactive';
-    // Desativar = encerrar as vendas. O horário fica registrado (e público): o
-    // sorteio só aceita números comprados antes dele.
-    raffle.salesClosedAt = raffle.isActive ? null : new Date();
-    await raffle.save();
+    let cancelled = 0;
+    if (!raffle.isActive) {
+        raffle.isActive = true;
+        raffle.status = 'active';
+        raffle.salesClosedAt = null;
+        await raffle.save();
+    } else {
+        // Desativar = encerrar as vendas. O horário fica registrado (e público): o
+        // sorteio só aceita números PAGOS antes dele. Os PIX ainda não pagos são
+        // cancelados na hora: quem pagar depois recebe reembolso (ninguém segura
+        // números para pagar só se ganhar).
+        raffle.isActive = false;
+        raffle.status = 'inactive';
+        raffle.salesClosedAt = new Date();
+        await raffle.save();
+        cancelled = await cancelPendingOrders(raffle._id);
+    }
 
     const [data] = await formatRaffles([raffle], req, { includePrivate: true });
     res.json({
         success: true,
-        message: `Rifa ${raffle.isActive ? 'ativada' : 'desativada'} com sucesso`,
+        message: raffle.isActive
+            ? 'Rifa ativada com sucesso'
+            : `Rifa desativada: vendas encerradas${cancelled ? ` e ${cancelled} PIX não pago(s) cancelado(s)` : ''}`,
         data,
     });
 });

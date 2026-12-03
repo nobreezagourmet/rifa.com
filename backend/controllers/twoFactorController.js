@@ -3,12 +3,13 @@ const User = require('../models/User');
 const totp = require('../utils/totp');
 const generateToken = require('../utils/generateToken');
 const { audit } = require('../utils/audit');
-const { accountLock, twoFactorLock } = require('../middleware/security');
+const { raiseAlert } = require('../utils/securityAlert');
+const { accountLock, twoFactorLock, waitText } = require('../middleware/security');
 
 const tooMany = (res, seconds, message) => {
     res.setHeader('Retry-After', String(seconds));
     res.status(429);
-    throw new Error(`${message} Tente novamente em ${Math.ceil(seconds / 60)} minuto(s).`);
+    throw new Error(`${message} Tente novamente em ${waitText(seconds)}.`);
 };
 
 // Confere a senha atual (ações sensíveis exigem a senha, não só a sessão aberta:
@@ -20,8 +21,9 @@ const requirePassword = async (req, res, user) => {
     if (locked) tooMany(res, locked, 'Conta bloqueada temporariamente por excesso de senhas erradas.');
     const { password } = req.body;
     if (typeof password !== 'string' || !password || password.length > 128 || !(await user.matchPassword(password))) {
-        await accountLock.fail(user.email);
+        const failures = await accountLock.fail(user.email);
         audit('2fa_senha_errada', { user, req, status: 401 });
+        raiseAlert('senha_errada_admin', { req, user, detail: `Senha errada na configuração do 2FA (${failures}ª falha em 30 min).` });
         res.status(401);
         throw new Error('Senha incorreta');
     }
@@ -88,7 +90,8 @@ const enable = asyncHandler(async (req, res) => {
     res.json({
         success: true,
         message: 'Verificação em duas etapas ativada. Outras sessões abertas foram encerradas.',
-        data: { token: generateToken(user._id, true), enabled: true },
+        // Login do painel, já com o 2FA comprovado (o código acabou de ser conferido)
+        data: { token: generateToken(user._id, { isAdmin: true, scope: 'admin', mfa: true }), enabled: true },
     });
 });
 
@@ -108,6 +111,7 @@ const disable = asyncHandler(async (req, res) => {
     if (step === null) {
         await twoFactorLock.fail(user.email);
         audit('2fa_codigo_errado', { user, req, status: 400, detail: 'desativação' });
+        raiseAlert('twofa_codigo_errado_config', { req, user, detail: 'Senha certa, código errado ao tentar DESATIVAR o 2FA.' });
         res.status(400);
         throw new Error('Código inválido');
     }
@@ -118,6 +122,7 @@ const disable = asyncHandler(async (req, res) => {
     user.totpLastStep = -1;
     await user.save();
     audit('2fa_desativado', { user, req, status: 200 });
+    raiseAlert('twofa_desativado', { req, user, detail: 'Desativado pelo painel (com senha e código). Se não foi você, a conta de administrador está em perigo.' });
 
     res.json({ success: true, message: 'Verificação em duas etapas desativada', data: { enabled: false } });
 });

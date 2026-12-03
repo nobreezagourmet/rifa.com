@@ -2,6 +2,8 @@ const asyncHandler = require('express-async-handler');
 const User = require('../models/User');
 
 const { escapeRegex } = require('../utils/http');
+const { audit } = require('../utils/audit');
+const { raiseAlert } = require('../utils/securityAlert');
 
 // Filtro de busca por nome, e-mail, telefone ou código (LED-000123)
 const buildSearch = (raw) => {
@@ -23,6 +25,13 @@ const getAllCustomers = asyncHandler(async (req, res) => {
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 1000);
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const filter = buildSearch(req.query.q);
+
+    // Exportação da base inteira (botão "Exportar CSV"): fica registrada e avisa no
+    // painel. Se não foi o admin, é sinal de sessão roubada levando os dados dos clientes.
+    if (limit >= 500 && page === 1 && !req.query.q) {
+        audit('exportacao_clientes', { user: req.user, req, status: 200 });
+        raiseAlert('exportacao_clientes', { req, user: req.user, detail: `Exportação da lista de clientes feita pela conta ${req.user.email}. Se não foi você, troque a senha e o 2FA agora.` });
+    }
 
     const [total, users] = await Promise.all([
         User.countDocuments(filter),

@@ -14,7 +14,9 @@
 require('dotenv').config({ quiet: true });
 const mongoose = require('mongoose');
 const User = require('./models/User');
-const { checkPassword } = require('./utils/passwordPolicy');
+const { checkAdminPassword } = require('./utils/passwordPolicy');
+const { raiseAlert } = require('./utils/securityAlert');
+const { unlockAccount } = require('./middleware/security');
 
 const args = process.argv.slice(2);
 const reset2fa = args.includes('--reset-2fa');
@@ -24,12 +26,7 @@ const name = argName || process.env.ADMIN_NAME || 'Administrador';
 const phone = (argPhone || process.env.ADMIN_PHONE || '00000000000').replace(/\D/g, '');
 
 // Conta de admin = acesso aos dados de todos os clientes: senha longa e variada
-const adminPasswordError = (pw) => {
-    if (typeof pw !== 'string' || pw.length < 12 || !/[a-z]/.test(pw) || !/[A-Z]/.test(pw) || !/\d/.test(pw)) {
-        return 'A senha do administrador deve ter pelo menos 12 caracteres, com maiúscula, minúscula e número';
-    }
-    return checkPassword(pw, { min: 12, email, name });
-};
+const adminPasswordError = (pw) => checkAdminPassword(pw, { email, name });
 
 // Lê uma linha do teclado sem mostrar o que é digitado
 const askHidden = (question) => new Promise((resolve) => {
@@ -98,8 +95,12 @@ const main = async () => {
 
     await mongoose.connect(process.env.MONGO_URI);
 
+    // Tudo que este comando faz fica registrado no painel (Segurança): quem tiver
+    // acesso ao banco não cria admin nem troca a senha do admin em silêncio.
+    const viaTerminal = { ip: 'terminal', notifyEmail: false };
     let user = await User.findOne({ email });
     if (user) {
+        const wasAdmin = user.isAdmin;
         user.isAdmin = true;
         user.password = password;
         user.status = 'active';
@@ -110,12 +111,21 @@ const main = async () => {
             user.totpLastStep = -1;
         }
         await user.save();
+        // Senha nova = sai de qualquer bloqueio por senhas/códigos errados (ex.: invasor travou o painel)
+        await unlockAccount(email);
         console.log(`✅ Usuário promovido a administrador e senha redefinida: ${email}`);
+        console.log('✅ Bloqueios por senha/código errado desta conta foram zerados.');
         if (reset2fa) console.log('✅ Verificação em duas etapas removida: configure de novo no painel.');
+        await raiseAlert(reset2fa ? 'twofa_desativado' : (wasAdmin ? 'senha_admin_alterada' : 'admin_criado'), {
+            ...viaTerminal,
+            user,
+            detail: `Pelo terminal (npm run create-admin): ${wasAdmin ? 'senha redefinida' : 'conta promovida a administrador'}${reset2fa ? ' e 2FA removido' : ''}.`,
+        });
     } else {
         user = await User.create({ name, email, phone, password, isAdmin: true });
         console.log(`✅ Administrador criado: ${email}`);
         console.log('➡️  No primeiro acesso ao painel, ative a verificação em duas etapas.');
+        await raiseAlert('admin_criado', { ...viaTerminal, user, detail: 'Pelo terminal (npm run create-admin).' });
     }
 };
 

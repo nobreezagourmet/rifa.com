@@ -29,6 +29,13 @@
         }
         .field::placeholder { color: #9ca3af; }
         .field:focus { outline: none; border-color: #10b981; box-shadow: 0 0 0 4px #d1fae5; }
+        /* Alarme de segurança: faixa que pisca em vermelho e aviso de PERIGO */
+        @keyframes alarm-flash { 0%, 100% { background-color: #b91c1c; } 50% { background-color: #7f1d1d; } }
+        @keyframes alarm-shake { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+        .alarm-flash { animation: alarm-flash 1s ease-in-out infinite; }
+        .alarm-shake { display: inline-block; animation: alarm-shake 0.5s ease-in-out infinite; }
+        .danger-toast { box-shadow: 0 0 0 4px #fecaca, 0 20px 40px rgba(127, 29, 29, 0.45); }
+        @media (prefers-reduced-motion: reduce) { .alarm-flash, .alarm-shake { animation: none; } }
     </style>
 </head>
 <body class="min-h-screen">
@@ -77,6 +84,7 @@
             </div>
             <nav id="sideNav" class="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Menu do painel">
                 <a href="#/visao-geral" data-nav="visao-geral" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-th-large w-5 text-center"></i><span class="flex-1">Visão geral</span></a>
+                <a href="#/seguranca" data-nav="seguranca" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-user-shield w-5 text-center"></i><span class="flex-1">Segurança</span><span id="navBadgeSecurity" class="hidden text-xs font-bold bg-red-600 text-white rounded-full px-2 py-0.5"></span></a>
                 <a href="#/rifas" data-nav="rifas" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-ticket-alt w-5 text-center"></i><span class="flex-1">Rifas</span></a>
                 <a href="#/numeros" data-nav="numeros" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-search w-5 text-center"></i><span class="flex-1">Buscar número</span></a>
                 <a href="#/trocas" data-nav="trocas" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px]"><i class="fas fa-exchange-alt w-5 text-center"></i><span class="flex-1">Trocas</span></a>
@@ -101,6 +109,11 @@
             <header class="sticky top-0 z-20 h-16 bg-white/95 backdrop-blur border-b border-gray-200 flex items-center gap-3 px-4 lg:px-8">
                 <button id="menuBtn" type="button" class="lg:hidden w-10 h-10 rounded-lg hover:bg-gray-100 text-gray-700" aria-label="Abrir menu"><i class="fas fa-bars"></i></button>
                 <div class="flex-1"></div>
+                <!-- Alarme de segurança: escudo vermelho quando há tentativa de invasão sem ver -->
+                <a id="alarmBtn" href="#/seguranca" class="hidden relative w-10 h-10 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center" title="Alarmes de segurança" aria-label="Alarmes de segurança">
+                    <i class="fas fa-shield-alt text-lg alarm-shake"></i>
+                    <span id="alarmBadge" class="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-white text-red-700 text-[10px] font-bold flex items-center justify-center border border-red-600"></span>
+                </a>
                 <!-- Notificações: vendas, estornos, reembolsos e atendimento -->
                 <div class="relative">
                     <button id="bellBtn" type="button" class="relative w-10 h-10 rounded-full hover:bg-gray-100 text-gray-600 flex items-center justify-center" aria-label="Notificações" aria-haspopup="true" aria-expanded="false">
@@ -119,6 +132,16 @@
             </header>
 
             <main class="flex-1 p-4 lg:p-8 space-y-6 max-w-7xl w-full">
+                <!-- PERIGO: tentativa de invasão (crítico/alto) ainda não vista. Pisca e toca o alarme. -->
+                <div id="dangerBanner" role="alert" class="hidden alarm-flash rounded-2xl text-white p-4 flex flex-wrap items-center gap-3 shadow-lg">
+                    <span class="w-12 h-12 rounded-full bg-white text-red-700 flex items-center justify-center shrink-0"><i class="fas fa-exclamation-triangle text-2xl alarm-shake"></i></span>
+                    <div class="flex-1 min-w-[220px]">
+                        <p class="font-extrabold uppercase tracking-wide">Perigo · tentativa de invasão detectada</p>
+                        <p id="dangerBannerText" class="text-sm text-red-50"></p>
+                    </div>
+                    <a href="#/seguranca" class="bg-white text-red-700 hover:bg-red-50 font-bold px-4 py-2 rounded-lg">Ver agora</a>
+                    <button id="dangerSilenceBtn" type="button" class="bg-black/30 hover:bg-black/40 text-white font-semibold px-3 py-2 rounded-lg"><i class="fas fa-volume-mute mr-1"></i>Silenciar</button>
+                </div>
                 <div>
                     <h1 id="pageTitle" class="text-2xl lg:text-3xl font-extrabold text-gray-900">Visão geral</h1>
                     <p id="pageSubtitle" class="text-gray-500">O resumo das vendas e do atendimento, em tempo real.</p>
@@ -202,6 +225,45 @@
                     </div>
                 </section>
 
+                <!-- ============ SEGURANÇA (alarmes) ============ -->
+                <section data-page="seguranca" class="glass rounded-2xl p-6 lg:p-8">
+                    <div class="flex flex-wrap gap-4 items-start justify-between mb-5">
+                        <div class="flex-1 min-w-[240px]">
+                            <h2 class="text-xl font-bold text-gray-900"><i class="fas fa-user-shield text-red-600 mr-2"></i>Alarmes de segurança</h2>
+                            <p class="text-gray-500 text-sm">Cada tentativa de invasão que o sistema detecta e bloqueia aparece aqui. <strong class="text-red-700">Crítico</strong> e <strong class="text-orange-700">alto</strong> tocam um alarme sonoro e piscam em vermelho; crítico também chega por e-mail.</p>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            <button id="secSoundBtn" type="button" class="bg-gray-100 hover:bg-gray-200 text-gray-800 px-3 py-2 rounded-lg text-sm font-semibold"></button>
+                            <button id="secTestBtn" type="button" class="bg-gray-100 hover:bg-gray-200 text-gray-800 px-3 py-2 rounded-lg text-sm font-semibold"><i class="fas fa-bullhorn mr-1"></i>Testar alarme</button>
+                            <button id="secDesktopBtn" type="button" class="bg-gray-100 hover:bg-gray-200 text-gray-800 px-3 py-2 rounded-lg text-sm font-semibold"><i class="fas fa-desktop mr-1"></i>Avisar no computador</button>
+                            <button id="secAckAllBtn" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-sm font-semibold"><i class="fas fa-check-double mr-1"></i>Marcar todos como vistos</button>
+                        </div>
+                    </div>
+                    <div id="secCounts" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5"></div>
+                    <div id="secTabs" class="flex flex-wrap gap-2 mb-4">
+                        <button type="button" data-sec-status="abertos" class="sec-tab px-3 py-1.5 rounded-lg text-sm font-semibold">Não vistos</button>
+                        <button type="button" data-sec-status="todos" class="sec-tab px-3 py-1.5 rounded-lg text-sm font-semibold">Histórico (todos)</button>
+                    </div>
+                    <div id="secList" class="space-y-3"></div>
+                    <div id="secPager" class="flex flex-wrap justify-between items-center gap-3 mt-4 text-sm"></div>
+                    <p id="secViewerIp" class="text-xs text-gray-500 mt-4"></p>
+                </section>
+                <section data-page="seguranca" class="glass rounded-2xl p-6 lg:p-8">
+                    <h3 class="font-bold text-gray-900 mb-3"><i class="fas fa-binoculars text-gray-500 mr-2"></i>O que o sistema vigia (e bloqueia)</h3>
+                    <ul class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2 text-sm text-gray-700">
+                        <li><i class="fas fa-lock text-red-600 mr-2"></i>Senha do admin certa com código 2FA errado (alguém tem a senha)</li>
+                        <li><i class="fas fa-key text-red-600 mr-2"></i>Troca de senha do admin pelo e-mail sem o código 2FA</li>
+                        <li><i class="fas fa-redo text-red-600 mr-2"></i>Trocas de senha acima do limite por dia (cliente e admin)</li>
+                        <li><i class="fas fa-money-bill-wave text-red-600 mr-2"></i>Confirmação de pagamento falsa (webhook sem assinatura certa)</li>
+                        <li><i class="fas fa-user-secret text-red-600 mr-2"></i>Token de login falsificado e conta sem permissão no painel</li>
+                        <li><i class="fas fa-bug text-red-600 mr-2"></i>Injeção no banco, XSS, SQL, path traversal e comandos</li>
+                        <li><i class="fas fa-user-plus text-red-600 mr-2"></i>Tentativa de virar admin mandando campos proibidos</li>
+                        <li><i class="fas fa-robot text-red-600 mr-2"></i>Força bruta (senhas, códigos) e robôs varrendo o site</li>
+                        <li><i class="fas fa-door-open text-red-600 mr-2"></i>Iscas: rotas de admin falsas que só um invasor tentaria</li>
+                        <li><i class="fas fa-shield-alt text-red-600 mr-2"></i>2FA desativado, e-mail do admin trocado, login de IP novo</li>
+                    </ul>
+                </section>
+
                 <!-- ============ RIFAS ============ -->
                 <section data-page="rifas" class="glass rounded-2xl p-6 lg:p-8">
                     <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
@@ -243,7 +305,7 @@
                             <div>
                                 <label for="drawDate" class="block text-gray-700 text-sm font-medium mb-2">Data e hora do sorteio</label>
                                 <input type="datetime-local" id="drawDate" required class="field">
-                                <p class="text-gray-500 text-xs mt-1">Dia e horário da extração desse concurso (horário de Brasília).</p>
+                                <p class="text-gray-500 text-xs mt-1">Dia e horário da extração desse concurso (horário de Brasília). Só informativo: aparece no site para os clientes.</p>
                             </div>
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -280,10 +342,10 @@
                         </button>
                     </div>
                     <p class="text-gray-500 text-sm mb-4">
-                        0) <strong>Antes</strong> de o resultado ser divulgado, desative a rifa (encerra as vendas).
+                        0) <strong>Antes</strong> de o resultado ser divulgado, desative a rifa (encerra as vendas). Os PIX ainda não pagos são cancelados na hora; quem pagar depois recebe reembolso.
                         1) Digite o número sorteado e clique em <strong>Verificar</strong> para ver de quem é.
                         2) Informe a origem do resultado, confira os dados e clique em <strong>Confirmar vencedor</strong>. A rifa será encerrada.
-                        Toda verificação fica registrada na auditoria.
+                        Só vale número <strong>pago</strong> antes do encerramento das vendas. Toda verificação fica registrada na auditoria.
                     </p>
                     <div class="flex flex-wrap gap-2 mb-4">
                         <input type="text" id="drawNumber" inputmode="numeric" autocomplete="off" class="field flex-1 min-w-[180px] text-lg font-mono" placeholder="Número sorteado (ex.: 42)">
@@ -441,6 +503,18 @@
                     <p class="text-gray-500 text-sm mb-6">Com a verificação em duas etapas, além da senha é preciso um código que muda a cada 30 segundos no seu celular (Google Authenticator, Microsoft Authenticator ou Authy). Mesmo que alguém descubra sua senha, não consegue entrar.</p>
                     <div id="twoFactorBox"></div>
                     <div id="twoFactorStatus" class="mt-4"></div>
+                </section>
+                <section id="adminPasswordSection" data-page="configuracoes" class="glass rounded-2xl p-6 lg:p-8">
+                    <h2 class="text-xl font-bold text-gray-900 mb-2"><i class="fas fa-key text-emerald-600 mr-2"></i>Trocar a senha</h2>
+                    <p class="text-gray-500 text-sm mb-6">Exige a senha atual <strong>e</strong> o código do aplicativo autenticador. A senha do administrador só pode ser trocada <strong>2 vezes a cada 24 horas</strong>; cada troca dispara um alarme em Segurança e um e-mail de aviso. Ao trocar, as outras sessões abertas são encerradas.</p>
+                    <form id="adminPasswordForm" class="grid grid-cols-1 md:grid-cols-2 gap-3" autocomplete="off">
+                        <input type="password" id="pwCurrent" required autocomplete="current-password" class="field" placeholder="Senha atual">
+                        <input type="text" id="pwCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" class="field font-mono tracking-widest" placeholder="Código de 6 dígitos do autenticador">
+                        <input type="password" id="pwNew" required minlength="12" maxlength="72" autocomplete="new-password" class="field" placeholder="Nova senha (12+ com maiúscula, minúscula e número)">
+                        <input type="password" id="pwConfirm" required minlength="12" maxlength="72" autocomplete="new-password" class="field" placeholder="Repita a nova senha">
+                        <button type="submit" id="pwSubmitBtn" class="md:col-span-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-lg"><i class="fas fa-key mr-2"></i>Trocar a senha</button>
+                    </form>
+                    <div id="adminPasswordStatus" class="mt-4"></div>
                 </section>
                 <section data-page="configuracoes" class="glass rounded-2xl p-6 lg:p-8">
                     <h2 class="text-xl font-bold text-gray-900 mb-2"><i class="fas fa-palette text-emerald-600 mr-2"></i>Logo do site</h2>

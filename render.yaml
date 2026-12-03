@@ -42,6 +42,12 @@ services:
         value: "5000"
       - key: MAX_UNPAID_ORDERS_PER_HOUR
         value: "5"
+      - key: PASSWORD_CHANGES_PER_DAY
+        value: "3"
+      - key: ADMIN_PASSWORD_CHANGES_PER_DAY
+        value: "2"
+      - key: SECURITY_ALERT_EMAIL
+        sync: false          # e-mail que recebe os alarmes críticos (vazio = e-mail dos admins)
       - key: TURNSTILE_SECRET_KEY
         sync: false          # CAPTCHA do cadastro (Cloudflare Turnstile → Secret Key)
       - key: ALPHAHUB_SECRET_KEY

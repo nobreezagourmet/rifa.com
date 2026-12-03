@@ -91,6 +91,7 @@ async function copyText(text) {
 // ---------- Navegação (menu lateral, uma página por vez) ----------
 const PAGES = {
     'visao-geral': ['Visão geral', 'O resumo das vendas e do atendimento, em tempo real.'],
+    seguranca: ['Segurança', 'Tentativas de invasão detectadas e bloqueadas pelo sistema, em tempo real.'],
     rifas: ['Rifas', 'Crie, ative, sorteie e acompanhe as vendas de cada rifa.'],
     numeros: ['Buscar número', 'Descubra de quem é qualquer número, em qualquer rifa.'],
     trocas: ['Trocas', 'Troca 1 por 1 de números pagos entre clientes e o histórico.'],
@@ -128,6 +129,7 @@ function showPage(name) {
     if (location.hash !== `#/${name}`) history.replaceState(null, '', `#/${name}`);
     closeSidebar();
     window.scrollTo({ top: 0 });
+    if (name === 'seguranca' && authToken && !locked) loadSecurityList();
 }
 
 window.addEventListener('hashchange', () => showPage(location.hash.replace(/^#\/?/, '')));
@@ -211,6 +213,15 @@ const NOTIF_STYLE = {
 const notif = { items: [], known: null, timer: null, seenAt: 0 };
 const BASE_TITLE = document.title;
 
+// Estado dos alarmes de segurança (declarado aqui: o sino também consulta)
+const sec = {
+    status: 'abertos', page: 1, pages: 1, listItems: [], openItems: [], counts: null,
+    known: null, // id → gravidade já vista (null = primeira consulta após o login)
+    timer: null, flashTimer: null, audio: null, osc: null,
+    soundOn: true, snoozed: false, lastSirenAt: 0,
+    pendingSeverity: null, pendingForce: false, resumeWaiting: false,
+};
+
 const readSeen = () => { try { return Number(localStorage.getItem(NOTIF_SEEN_KEY)) || 0; } catch { return 0; } };
 const writeSeen = (t) => { try { localStorage.setItem(NOTIF_SEEN_KEY, String(t)); } catch { /* só nesta aba */ } };
 
@@ -227,7 +238,8 @@ function renderNotifications() {
     const count = unread.length;
     $('bellBadge').textContent = count > 99 ? '99+' : String(count);
     $('bellBadge').classList.toggle('hidden', !count);
-    document.title = count ? `(${count}) ${BASE_TITLE}` : BASE_TITLE;
+    // Com alarme de segurança tocando, o título da aba fica piscando "ALERTA"
+    if (!sec.flashTimer) document.title = count ? `(${count}) ${BASE_TITLE}` : BASE_TITLE;
 
     $('notifList').innerHTML = notif.items.length
         ? notif.items.map((n) => {
@@ -282,7 +294,7 @@ function stopNotifications() {
     notif.timer = null;
     notif.items = [];
     notif.known = null;
-    document.title = BASE_TITLE;
+    if (!sec.flashTimer) document.title = BASE_TITLE;
     $('notifPanel').classList.add('hidden');
 }
 
@@ -313,6 +325,427 @@ document.addEventListener('click', (e) => {
     if (!$('notifPanel').classList.contains('hidden') && !e.target.closest('#notifPanel')) toggleNotifPanel(false);
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') toggleNotifPanel(false); });
+
+// ---------- Alarmes de segurança ----------
+// Tentativas de invasão que o servidor detectou e bloqueou (página "Segurança").
+// Crítico e alto: alarme sonoro, faixa vermelha piscando, título da aba piscando,
+// aviso de PERIGO na tela e (se permitido) aviso do computador. Crítico sem ver
+// toca a sirene de novo a cada minuto, até alguém ver ou silenciar.
+const SEC_POLL_MS = 15 * 1000;
+const SEC_SIREN_REPEAT_MS = 60 * 1000;
+const SEC_SOUND_KEY = 'rafflehub.admin.alarmSound';
+const SEC_RANK = { baixo: 0, medio: 1, alto: 2, critico: 3 };
+const SEC_STYLE = {
+    critico: ['CRÍTICO', 'bg-red-700 text-white', 'border-l-red-600'],
+    alto: ['ALTO', 'bg-orange-600 text-white', 'border-l-orange-500'],
+    medio: ['MÉDIO', 'bg-amber-100 text-amber-800', 'border-l-amber-400'],
+    baixo: ['BAIXO', 'bg-gray-100 text-gray-700', 'border-l-gray-300'],
+};
+try { sec.soundOn = localStorage.getItem(SEC_SOUND_KEY) !== 'off'; } catch { sec.soundOn = true; }
+
+const openLoudCount = () => (sec.counts ? (sec.counts.critico || 0) + (sec.counts.alto || 0) : 0);
+
+// Som gerado no próprio navegador (Web Audio): nenhum arquivo de fora
+function audioContext() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!sec.audio) {
+        try { sec.audio = new Ctx(); } catch { return null; }
+    }
+    if (sec.audio.state === 'suspended') sec.audio.resume().catch(() => {});
+    return sec.audio;
+}
+// O navegador só libera som depois de um clique/tecla na página: libera no 1º gesto
+['pointerdown', 'keydown'].forEach((evt) => document.addEventListener(evt, () => audioContext(), { passive: true }));
+
+function stopAlarmSound() {
+    if (sec.osc) {
+        try { sec.osc.stop(); } catch { /* já parou */ }
+        sec.osc = null;
+    }
+}
+
+// Crítico: sirene de dois tons (~3 s). Alto: três bipes curtos.
+function scheduleAlarm(ctx, severity) {
+    stopAlarmSound();
+    const t0 = ctx.currentTime + 0.05;
+    const gain = ctx.createGain();
+    gain.connect(ctx.destination);
+    gain.gain.setValueAtTime(0.0001, t0);
+    const osc = ctx.createOscillator();
+    osc.type = 'square';
+    osc.connect(gain);
+    let end;
+    if (severity === 'critico') {
+        for (let i = 0; i < 8; i += 1) osc.frequency.setValueAtTime(i % 2 ? 620 : 980, t0 + i * 0.38);
+        end = t0 + 8 * 0.38;
+        gain.gain.exponentialRampToValueAtTime(0.2, t0 + 0.04);
+        gain.gain.setValueAtTime(0.2, end - 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.0001, end);
+    } else {
+        osc.frequency.setValueAtTime(880, t0);
+        for (let i = 0; i < 3; i += 1) {
+            const t = t0 + i * 0.3;
+            gain.gain.setValueAtTime(0.0001, t);
+            gain.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
+            gain.gain.setValueAtTime(0.18, t + 0.15);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
+        }
+        end = t0 + 0.95;
+    }
+    osc.start(t0);
+    osc.stop(end + 0.02);
+    osc.onended = () => { if (sec.osc === osc) sec.osc = null; };
+    sec.osc = osc;
+}
+
+function playAlarm(severity, { force = false } = {}) {
+    if (!sec.soundOn && !force) return;
+    const ctx = audioContext();
+    if (!ctx) return;
+    if (ctx.state === 'running') {
+        scheduleAlarm(ctx, severity);
+        return;
+    }
+    // Som ainda bloqueado pelo navegador (ninguém clicou na página): toca assim que liberar,
+    // se o alarme ainda estiver aberto
+    sec.pendingSeverity = severity;
+    sec.pendingForce = force;
+    if (sec.resumeWaiting) return;
+    sec.resumeWaiting = true;
+    ctx.resume().then(() => {
+        sec.resumeWaiting = false;
+        const pending = sec.pendingSeverity;
+        const forced = sec.pendingForce;
+        sec.pendingSeverity = null;
+        sec.pendingForce = false;
+        if (pending && (forced || (sec.soundOn && !sec.snoozed && openLoudCount() > 0))) scheduleAlarm(ctx, pending);
+    }).catch(() => { sec.resumeWaiting = false; });
+}
+
+// Título da aba piscando "ALERTA" (dá para ver mesmo com o painel em outra aba)
+function setAlarmTitle(on) {
+    if (on && !sec.flashTimer) {
+        let flip = false;
+        sec.flashTimer = setInterval(() => {
+            flip = !flip;
+            document.title = flip ? '🚨 ALERTA DE SEGURANÇA' : BASE_TITLE;
+        }, 1000);
+    } else if (!on && sec.flashTimer) {
+        clearInterval(sec.flashTimer);
+        sec.flashTimer = null;
+        document.title = BASE_TITLE;
+        if (authToken) renderNotifications(); // volta o título normal (com o contador do sino)
+    }
+}
+
+// Aviso do sistema operacional (só se o admin permitiu em "Avisar no computador")
+function desktopNotify(alert) {
+    try {
+        if (!('Notification' in window) || Notification.permission !== 'granted') return;
+        const n = new Notification(`🚨 Cota Aki · alarme ${(SEC_STYLE[alert.severity] || SEC_STYLE.medio)[0]}`, {
+            body: `${alert.title}${alert.ip ? ` (IP ${alert.ip})` : ''}`,
+            tag: `alarme-${alert.id}`,
+            requireInteraction: alert.severity === 'critico',
+        });
+        n.onclick = () => { window.focus(); showPage('seguranca'); n.close(); };
+    } catch { /* navegador sem suporte */ }
+}
+
+// Aviso de PERIGO na tela: vermelho, diferente das notificações de venda
+let dangerToastEl = null;
+function dangerToast(alert, total = 1) {
+    if (dangerToastEl) dangerToastEl.remove();
+    const [label] = SEC_STYLE[alert.severity] || SEC_STYLE.medio;
+    const el = document.createElement('button');
+    el.type = 'button';
+    // Canto de baixo: não cobre os botões "Ver agora" / "Silenciar" da faixa do topo
+    el.className = `danger-toast fixed bottom-6 right-6 z-[60] w-[22rem] max-w-[calc(100vw-2rem)] text-left p-4 rounded-2xl text-white ${SEC_RANK[alert.severity] >= 2 ? 'alarm-flash' : 'bg-red-700'}`;
+    el.innerHTML = `
+        <span class="block font-extrabold uppercase tracking-wide text-sm"><i class="fas fa-exclamation-triangle mr-2 alarm-shake"></i>Perigo · ${escapeHtml(label)}</span>
+        <span class="block font-semibold mt-1">${escapeHtml(alert.title)}</span>
+        <span class="block text-xs text-red-100 mt-1">${alert.ip ? `IP ${escapeHtml(alert.ip)} · ` : ''}${total > 1 ? `e mais ${total - 1} alarme(s) · ` : ''}clique para ver</span>`;
+    el.addEventListener('click', () => { el.remove(); showPage('seguranca'); });
+    document.body.appendChild(el);
+    dangerToastEl = el;
+    setTimeout(() => {
+        el.remove();
+        if (dangerToastEl === el) dangerToastEl = null;
+    }, 15000);
+}
+
+// Alarmes novos (ou que subiram de gravidade) desde a última consulta
+function detectFresh(items) {
+    const first = sec.known === null;
+    const known = sec.known || new Map();
+    const fresh = items.filter((a) => !known.has(a.id) || SEC_RANK[a.severity] > SEC_RANK[known.get(a.id)]);
+    items.forEach((a) => known.set(a.id, a.severity));
+    if (known.size > 1000) [...known.keys()].slice(0, known.size - 1000).forEach((k) => known.delete(k));
+    sec.known = known;
+    return { first, fresh };
+}
+
+function handleFresh({ first, fresh }) {
+    const visible = fresh.filter((a) => a.severity !== 'baixo');
+    if (!visible.length) return;
+    const top = [...visible].sort((x, y) => SEC_RANK[y.severity] - SEC_RANK[x.severity])[0];
+    const loud = SEC_RANK[top.severity] >= 2;
+    if (loud) {
+        sec.snoozed = false; // alarme novo acorda de novo, mesmo se estava silenciado
+        playAlarm(top.severity);
+        sec.lastSirenAt = Date.now();
+        desktopNotify(top);
+    }
+    // Ao entrar, só alarmes médios (ex.: robôs da madrugada): ficam no contador, sem aviso
+    if (loud || !first) dangerToast(top, visible.length);
+}
+
+function updateAlarmUi() {
+    const c = sec.counts || {};
+    const loud = openLoudCount();
+    setBadge('navBadgeSecurity', loud + (c.medio || 0));
+    $('alarmBtn').classList.toggle('hidden', !loud);
+    $('alarmBadge').textContent = loud > 99 ? '99+' : String(loud);
+    $('dangerBanner').classList.toggle('hidden', !loud);
+    if (loud) {
+        const last = sec.openItems.find((a) => a.sound);
+        const blocked = sec.soundOn && !sec.snoozed && (!sec.audio || sec.audio.state !== 'running');
+        $('dangerBannerText').textContent = `${loud} alarme(s) crítico/alto sem ver`
+            + `${last ? ` · último: ${last.title} (IP ${last.ip || '—'}, ${timeAgo(last.lastAt)})` : ''}.`
+            + `${blocked ? ' Clique em qualquer lugar do painel para liberar o som do alarme.' : ''}`;
+    }
+    setAlarmTitle(Boolean(loud) && !sec.snoozed);
+    // Crítico sem ver: a sirene repete a cada minuto até alguém ver ou silenciar
+    if (c.critico && !sec.snoozed && Date.now() - sec.lastSirenAt >= SEC_SIREN_REPEAT_MS) {
+        playAlarm('critico');
+        sec.lastSirenAt = Date.now();
+    }
+}
+
+// Consulta periódica: sempre os alarmes NÃO vistos (detecta os novos)
+async function pollSecurity() {
+    if (!authToken || locked) return;
+    try {
+        const res = await api('/api/admin/security/alerts?status=abertos&page=1');
+        sec.counts = res.counts;
+        sec.openItems = res.data;
+        const fresh = detectFresh(res.data);
+        if (sec.status === 'abertos' && sec.page === 1) {
+            sec.listItems = res.data;
+            sec.pages = res.pages;
+            if (currentPage === 'seguranca') renderSecurityList();
+        } else if (currentPage === 'seguranca') {
+            renderSecCounts();
+        }
+        handleFresh(fresh);
+        updateAlarmUi();
+    } catch (error) {
+        console.error('Erro ao carregar alarmes de segurança:', error);
+    }
+}
+
+function startSecurity() {
+    clearInterval(sec.timer);
+    sec.known = null;
+    sec.snoozed = false;
+    sec.lastSirenAt = 0;
+    pollSecurity();
+    sec.timer = setInterval(pollSecurity, SEC_POLL_MS);
+}
+
+function stopSecurity() {
+    clearInterval(sec.timer);
+    sec.timer = null;
+    sec.known = null;
+    sec.counts = null;
+    sec.listItems = [];
+    sec.openItems = [];
+    sec.pendingSeverity = null;
+    stopAlarmSound();
+    setAlarmTitle(false);
+    $('dangerBanner').classList.add('hidden');
+    $('alarmBtn').classList.add('hidden');
+    setBadge('navBadgeSecurity', 0);
+    if (dangerToastEl) {
+        dangerToastEl.remove();
+        dangerToastEl = null;
+    }
+}
+
+// Lista da página "Segurança" (não vistos ou histórico)
+async function loadSecurityList() {
+    if (!authToken || locked) return;
+    const list = $('secList');
+    if (!sec.listItems.length) list.innerHTML = '<p class="text-gray-600 text-sm"><i class="fas fa-spinner fa-spin mr-2"></i>Carregando alarmes...</p>';
+    try {
+        const params = new URLSearchParams({ status: sec.status, page: String(sec.page) });
+        const res = await api(`/api/admin/security/alerts?${params}`);
+        sec.listItems = res.data;
+        sec.pages = res.pages;
+        sec.counts = res.counts;
+        if (sec.status === 'abertos' && sec.page === 1) sec.openItems = res.data;
+        renderSecurityList();
+        updateAlarmUi();
+        // Conferência do TRUST_PROXY: o IP precisa ser o seu IP de verdade (não um IP interno)
+        const internal = /^(?:10\.|127\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1$|::ffff:(?:10|127)\.|fc|fd)/i.test(String(res.viewerIp || ''));
+        $('secViewerIp').textContent = `Seu IP, como o servidor enxerga: ${res.viewerIp || '—'}.`
+            + (internal ? ' Atenção: é um IP interno. Se estiver no Render, ajuste TRUST_PROXY (os alarmes podem estar vendo o IP do servidor, não o do visitante).' : ' Os alarmes mostram o IP de quem fez a tentativa.');
+    } catch (error) {
+        list.innerHTML = `<p class="text-red-600 text-sm">Erro ao carregar alarmes: ${escapeHtml(error.message)}</p>`;
+    }
+}
+
+function paintSecTabs() {
+    document.querySelectorAll('#secTabs .sec-tab').forEach((b) => {
+        const active = b.dataset.secStatus === sec.status;
+        b.className = `sec-tab px-3 py-1.5 rounded-lg text-sm font-semibold ${active ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`;
+    });
+    $('secSoundBtn').innerHTML = sec.soundOn
+        ? '<i class="fas fa-volume-up mr-1"></i>Som do alarme: ligado'
+        : '<i class="fas fa-volume-mute mr-1"></i>Som do alarme: desligado';
+    const granted = 'Notification' in window && Notification.permission === 'granted';
+    $('secDesktopBtn').innerHTML = granted
+        ? '<i class="fas fa-desktop mr-1"></i>Aviso no computador: ligado'
+        : '<i class="fas fa-desktop mr-1"></i>Avisar no computador';
+}
+
+function renderSecCounts() {
+    const c = sec.counts || { critico: 0, alto: 0, medio: 0, baixo: 0 };
+    $('secCounts').innerHTML = ['critico', 'alto', 'medio', 'baixo'].map((k) => {
+        const [label, badge] = SEC_STYLE[k];
+        const n = Number(c[k] || 0);
+        const hot = n > 0 && SEC_RANK[k] >= 2;
+        return `
+            <div class="rounded-xl border p-3 ${hot ? 'bg-red-50 border-red-300' : 'bg-white border-gray-200'}">
+                <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full ${badge}">${label}</span>
+                <p class="text-2xl font-extrabold ${hot ? 'text-red-700' : 'text-gray-900'} mt-2">${n.toLocaleString('pt-BR')}</p>
+                <p class="text-xs text-gray-500">sem ver</p>
+            </div>`;
+    }).join('');
+}
+
+// Um alarme. Todo texto vem do servidor (e parte dele, do atacante): sempre escapado.
+function alertCard(a) {
+    const [label, badge, border] = SEC_STYLE[a.severity] || SEC_STYLE.medio;
+    const route = `${a.method || ''} ${a.path || ''}`.trim();
+    return `
+        <div class="bg-white border border-gray-200 border-l-8 ${border} rounded-xl p-4 ${a.acked ? 'opacity-70' : ''}">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full ${badge}">${escapeHtml(label)}</span>
+                <strong class="text-gray-900">${escapeHtml(a.title)}</strong>
+                ${a.count > 1 ? `<span class="text-xs font-bold bg-gray-900 text-white rounded-full px-2 py-0.5" title="Repetições do mesmo ataque, do mesmo IP">${Number(a.count).toLocaleString('pt-BR')}×</span>` : ''}
+                <span class="ml-auto text-xs text-gray-500" title="${escapeHtml(fmtDate(a.lastAt))}">${escapeHtml(timeAgo(a.lastAt))}</span>
+            </div>
+            ${a.detail ? `<p class="text-sm text-gray-700 mt-2 break-words">${escapeHtml(a.detail)}</p>` : ''}
+            ${a.note ? `<p class="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 mt-2"><i class="fas fa-info-circle mr-1"></i>${escapeHtml(a.note)}</p>` : ''}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-gray-500 mt-3">
+                <span><i class="fas fa-network-wired mr-1"></i>IP: <span class="font-mono text-gray-800">${escapeHtml(a.ip || '—')}</span></span>
+                <span class="break-all"><i class="fas fa-route mr-1"></i>${escapeHtml(route || '—')}</span>
+                ${a.email ? `<span class="break-all"><i class="fas fa-user mr-1"></i>${escapeHtml(a.email)}</span>` : ''}
+                <span><i class="far fa-clock mr-1"></i>1ª vez ${escapeHtml(fmtDate(a.at))}${a.count > 1 ? ` · última ${escapeHtml(fmtDate(a.lastAt))}` : ''}</span>
+                ${a.userAgent ? `<span class="sm:col-span-2 break-all"><i class="fas fa-desktop mr-1"></i>${escapeHtml(a.userAgent)}</span>` : ''}
+            </div>
+            <div class="mt-3 flex flex-wrap gap-2 items-center">
+                ${a.ip && a.ip !== 'terminal' ? `<button type="button" data-action="copy" data-value="${escapeHtml(a.ip)}" class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 px-2 py-1 rounded"><i class="fas fa-copy mr-1"></i>Copiar IP</button>` : ''}
+                ${a.acked
+                    ? `<span class="text-xs text-emerald-700"><i class="fas fa-check mr-1"></i>Visto em ${escapeHtml(fmtDate(a.ackAt))}</span>`
+                    : `<button type="button" data-sec-ack="${escapeHtml(a.id)}" class="text-xs bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 rounded font-semibold"><i class="fas fa-check mr-1"></i>Marcar como visto</button>`}
+            </div>
+        </div>`;
+}
+
+function renderSecurityList() {
+    paintSecTabs();
+    renderSecCounts();
+    const list = $('secList');
+    if (!sec.listItems.length) {
+        list.innerHTML = sec.status === 'abertos'
+            ? '<p class="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-6 text-center"><i class="fas fa-check-circle text-emerald-600 mr-2"></i>Nenhum alarme sem ver. Tudo tranquilo por aqui.</p>'
+            : '<p class="text-sm text-gray-500 bg-gray-50 rounded-lg p-6 text-center">Nenhum alarme registrado nos últimos 180 dias.</p>';
+        $('secPager').innerHTML = '';
+        return;
+    }
+    list.innerHTML = sec.listItems.map(alertCard).join('');
+    const btn = (p, label, disabled) => `<button type="button" data-sec-page="${p}" ${disabled ? 'disabled' : ''} class="px-3 py-1 rounded-lg ${disabled ? 'bg-gray-100 text-gray-400' : 'bg-blue-600 text-white hover:bg-blue-700'}">${label}</button>`;
+    $('secPager').innerHTML = sec.pages > 1
+        ? `${btn(sec.page - 1, '← Anterior', sec.page <= 1)}<span class="text-gray-500">página ${sec.page} de ${sec.pages}</span>${btn(sec.page + 1, 'Próxima →', sec.page >= sec.pages)}`
+        : '';
+}
+
+async function ackAlerts(body) {
+    const res = await api('/api/admin/security/alerts/ack', { method: 'POST', body });
+    await loadSecurityList();
+    await pollSecurity();
+    return res;
+}
+
+$('secTabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sec-status]');
+    if (!b) return;
+    sec.status = b.dataset.secStatus;
+    sec.page = 1;
+    sec.listItems = [];
+    loadSecurityList();
+});
+$('secPager').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-sec-page]');
+    if (!b || b.disabled) return;
+    sec.page = Number(b.dataset.secPage);
+    loadSecurityList();
+});
+$('secList').addEventListener('click', async (e) => {
+    const copy = e.target.closest('button[data-action="copy"]');
+    if (copy) return copyText(copy.dataset.value);
+    const ack = e.target.closest('button[data-sec-ack]');
+    if (!ack) return undefined;
+    ack.disabled = true;
+    try {
+        await ackAlerts({ ids: [ack.dataset.secAck] });
+    } catch (error) {
+        notify(error.message, 'error');
+        ack.disabled = false;
+    }
+    return undefined;
+});
+$('secAckAllBtn').addEventListener('click', async () => {
+    if (!confirm('Marcar todos os alarmes como vistos? Eles continuam no histórico.')) return;
+    try {
+        stopAlarmSound();
+        const res = await ackAlerts({ all: true });
+        notify(res.message, 'success');
+    } catch (error) {
+        notify(error.message, 'error');
+    }
+});
+$('secSoundBtn').addEventListener('click', () => {
+    sec.soundOn = !sec.soundOn;
+    try { localStorage.setItem(SEC_SOUND_KEY, sec.soundOn ? 'on' : 'off'); } catch { /* vale só nesta aba */ }
+    if (!sec.soundOn) stopAlarmSound();
+    paintSecTabs();
+    updateAlarmUi();
+});
+$('secTestBtn').addEventListener('click', () => {
+    playAlarm('critico', { force: true });
+    dangerToast({ id: 'teste', severity: 'critico', title: 'Teste: é assim que o painel avisa de uma tentativa de invasão', ip: '' });
+});
+$('secDesktopBtn').addEventListener('click', async () => {
+    if (!('Notification' in window)) return notify('Este navegador não mostra avisos do computador.', 'error');
+    const permission = await Notification.requestPermission();
+    paintSecTabs();
+    if (permission === 'granted') {
+        notify('Pronto: alarmes crítico e alto também aparecem como aviso do computador.', 'success');
+    } else {
+        notify('O navegador bloqueou os avisos. Libere nas configurações do site (ícone do cadeado).', 'error');
+    }
+    return undefined;
+});
+$('dangerSilenceBtn').addEventListener('click', () => {
+    sec.snoozed = true;
+    sec.pendingSeverity = null;
+    stopAlarmSound();
+    setAlarmTitle(false);
+    notify('Alarme silenciado. Ele volta a tocar se chegar um alarme novo.', 'info');
+});
 
 // ---------- Sessão ----------
 // A sessão fica no sessionStorage: fechar a aba/navegador já desloga o painel.
@@ -371,6 +804,7 @@ function logout(message, { skipServer = false } = {}) {
     stopNotifications();
     authToken = null;
     currentUser = null;
+    stopSecurity();
     SESSION.removeItem('adminToken');
     SESSION.removeItem('currentUser');
     localStorage.removeItem('adminToken'); // versões antigas guardavam aqui
@@ -393,7 +827,8 @@ $('loginForm').addEventListener('submit', async (e) => {
     showStatus('loginStatus', 'Autenticando...', 'info');
 
     try {
-        const body = { email: $('email').value, password: $('password').value };
+        // panel: 'admin' → o servidor só entrega o login do PAINEL para contas de administrador
+        const body = { email: $('email').value, password: $('password').value, panel: 'admin' };
         if (!$('codeField').classList.contains('hidden')) body.code = $('loginCode').value.trim();
         const { data } = await api('/api/auth/login', { method: 'POST', body });
         if (!data.isAdmin) throw new Error('Este usuário não é administrador');
@@ -650,7 +1085,43 @@ function loadAllData() {
     loadSwaps();
     loadSupport(1);
     startNotifications();
+    startSecurity();
 }
+
+// ---------- Trocar a senha do administrador ----------
+// Senha atual + código do autenticador. O servidor limita as trocas por dia,
+// dispara um alarme em Segurança e manda um e-mail de aviso a cada troca.
+$('adminPasswordForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const current = $('pwCurrent').value;
+    const next = $('pwNew').value;
+    const code = $('pwCode').value.replace(/\D/g, '');
+    if (next !== $('pwConfirm').value) return showStatus('adminPasswordStatus', 'A confirmação não confere com a nova senha.', 'error');
+    if (next.length < 12 || !/[a-z]/.test(next) || !/[A-Z]/.test(next) || !/\d/.test(next)) {
+        return showStatus('adminPasswordStatus', 'A nova senha precisa ter pelo menos 12 caracteres, com letra maiúscula, minúscula e número.', 'error');
+    }
+    if (currentUser && currentUser.totpEnabled && code.length !== 6) {
+        return showStatus('adminPasswordStatus', 'Digite o código de 6 dígitos do aplicativo autenticador.', 'error');
+    }
+    if (!confirm('Trocar a senha do administrador? As outras sessões abertas serão encerradas.')) return undefined;
+
+    const btn = $('pwSubmitBtn');
+    btn.disabled = true;
+    try {
+        const res = await api('/api/auth/me/password', { method: 'PUT', body: { currentPassword: current, newPassword: next, totpCode: code } });
+        // A troca derruba os logins antigos: esta sessão continua com o login novo
+        authToken = res.data.token;
+        saveSession();
+        $('adminPasswordForm').reset();
+        showStatus('adminPasswordStatus', `${res.message} Um aviso foi enviado para ${currentUser.email}.`, 'success');
+        pollSecurity();
+    } catch (error) {
+        showStatus('adminPasswordStatus', error.message, 'error');
+    } finally {
+        btn.disabled = false;
+    }
+    return undefined;
+});
 
 // ---------- Estatísticas ----------
 async function loadDashboardStats() {
@@ -737,8 +1208,7 @@ function renderRaffles(raffles) {
                         <button type="button" data-action="copy" data-value="${id}" class="text-xs text-gray-500 hover:text-gray-900 font-mono" title="Copiar ID">
                             ${id} <i class="fas fa-copy ml-1"></i>
                         </button>
-                        ${r.federalContest ? `<p class="text-xs text-gray-700 mt-1"><i class="fas fa-landmark mr-1 text-emerald-700"></i>Loteria Federal · concurso <strong>${escapeHtml(r.federalContest)}</strong>${r.drawDate ? ` · ${escapeHtml(new Date(r.drawDate).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))}` : ''}</p>` : ''}
-                    </div>
+                        ${r.federalContest ? `<p class="text-xs text-gray-700 mt-1"><i class="fas fa-landmark mr-1 text-emerald-700"></i>Loteria Federal · concurso <strong>${escapeHtml(r.federalContest)}</strong>${r.drawDate ? ` · ${escapeHtml(new Date(r.drawDate).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))}` : ''}</p>` : ''}                    </div>
                     <span class="${r.status === 'completed' ? 'bg-gray-700' : r.isActive ? 'bg-green-500' : r.salesClosedAt ? 'bg-amber-500' : 'bg-gray-400'} text-white text-xs px-3 py-1 rounded-full whitespace-nowrap">
                         ${r.status === 'completed' ? '<i class="fas fa-flag-checkered mr-1"></i>FINALIZADA' : r.isActive ? 'ATIVA' : r.salesClosedAt ? 'VENDAS ENCERRADAS' : 'INATIVA'}
                     </span>

@@ -9,6 +9,7 @@ const alphahubService = require('../services/alphahubService');
 const { reservationMs, closeOrder, releaseOrderQuotas, RESERVATION_MINUTES } = require('../services/reservationService');
 const { assertCanOrder, MAX_QUOTAS_PER_ORDER } = require('../services/orderLimits');
 const { audit } = require('../utils/audit');
+const { raiseAlert } = require('../utils/securityAlert');
 const { normalizeCpf, isValidCpf } = require('../utils/cpf');
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
@@ -232,13 +233,13 @@ const REFUND_STATUSES = new Set(['refunded', 'chargeback', 'med']);
 const MED_CANCELLED = 'med_cancelled';
 
 // Entrega as cotas de um pedido pago (idempotente e atômico).
-//  - Números ainda reservados para o pedido: sempre entregues (a reserva foi
-//    feita com as vendas abertas), desde que a rifa não tenha sido sorteada.
-//  - Reserva expirada: os mesmos números (se livres) ou substitutos sorteados,
-//    MAS SÓ com as vendas abertas. Com a rifa encerrada para vendas, entregar
-//    número novo seria vender depois do fechamento (talvez com o resultado já
-//    conhecido): o que faltar vai para a lista de reembolso.
-//  - Rifa sorteada/excluída: NADA é entregue (pedido pago com falta total → reembolso).
+//  - Só com as VENDAS ABERTAS (rifa ativa; o admin encerra as vendas desativando a rifa).
+//    Pagamento que chega com as vendas encerradas não recebe número nenhum, nem
+//    os que estavam reservados: vai inteiro para a lista de reembolso. Antes, a
+//    reserva feita antes do fechamento era entregue mesmo paga DEPOIS do resultado
+//    da Loteria — dava para reservar, ver o resultado e pagar só se ganhasse.
+//  - Números ainda reservados para o pedido: entregues.
+//  - Reserva expirada: os mesmos números (se livres) ou substitutos sorteados.
 //  - Pedido estornado (refunded): nunca é entregue de novo, nem com webhook repetido.
 const deliverOrder = async (orderId, transactionId) => {
     const session = await mongoose.startSession();
@@ -258,20 +259,25 @@ const deliverOrder = async (orderId, transactionId) => {
             }
 
             const raffle = await Raffle.findById(order.raffleId).session(session);
-            const raffleOpen = Boolean(raffle) && !['completed', 'cancelled'].includes(raffle.status);
-            const salesOpen = raffleOpen && raffle.status === 'active';
+            const salesOpen = Boolean(raffle) && raffle.status === 'active' && raffle.isActive;
             const base = { raffleId: order.raffleId };
             const sellTo = { $set: { status: 'sold', ownerId: order.userId, orderId: order._id }, $unset: { reservationTimestamp: 1 } };
             let delivered = 0;
 
-            if (!raffleOpen) {
+            if (!salesOpen) {
                 // Solta qualquer reserva que ainda exista deste pedido
                 await releaseOrderQuotas(order, session);
-                console.error(`[webhook] pedido ${order._id} pago depois do sorteio/encerramento da rifa — reembolsar o cliente`);
+                console.error(`[webhook] pedido ${order._id} pago com as vendas encerradas (ou rifa sorteada/excluída) — reembolsar o cliente`);
             } else {
-                // 1) Números ainda reservados para este cliente
+                // 1) Números ainda reservados para ESTE pedido
                 const reserved = await Quota.updateMany(
-                    { ...base, number: { $in: order.numbers }, status: 'reserved', ownerId: order.userId },
+                    {
+                        ...base,
+                        number: { $in: order.numbers },
+                        status: 'reserved',
+                        ownerId: order.userId,
+                        $or: [{ orderId: order._id }, { orderId: { $exists: false } }],
+                    },
                     sellTo,
                     { session }
                 );
@@ -445,12 +451,20 @@ const handleWebhook = asyncHandler(async (req, res) => {
     const callerIp = String(req.ip || '').replace(/^::ffff:/, '');
     if (allowedIps.length && !allowedIps.includes(callerIp)) {
         console.warn(`[webhook] IP não autorizado: ${callerIp}`);
+        raiseAlert('webhook_ip_nao_autorizado', { req, detail: `IP ${callerIp} fora de ALPHAHUB_WEBHOOK_IPS.` });
         res.status(403);
         throw new Error('Origem do webhook não autorizada');
     }
 
     if (!verifyWebhookSignature(req.rawBody, readSignature(req.headers), secret)) {
         console.warn(`[webhook] assinatura inválida vinda de ${req.ip}`);
+        // Alguém tentando "confirmar" um PIX que não pagou. (Se TODO pagamento verdadeiro
+        // cair aqui, o ALPHAHUB_WEBHOOK_SECRET do Render está diferente do da AlphaHub.)
+        const tx = req.body && req.body.order && typeof req.body.order.transaction_code === 'string' ? req.body.order.transaction_code.slice(0, 80) : '';
+        raiseAlert('webhook_forjado', {
+            req,
+            detail: `Confirmação de pagamento com assinatura ${readSignature(req.headers) ? 'ERRADA' : 'AUSENTE'}${tx ? ` (transação ${tx})` : ''}. Nada foi entregue. Se for o gateway de verdade, confira o ALPHAHUB_WEBHOOK_SECRET.`,
+        });
         res.status(401);
         throw new Error('Assinatura do webhook inválida');
     }
@@ -521,6 +535,7 @@ const handleWebhook = asyncHandler(async (req, res) => {
     if (paid + 0.009 < order.amount) {
         console.error(`[webhook] valor pago (${paid}) menor que o do pedido ${order._id} (${order.amount})`);
         audit('pagamento_valor_menor', { req, status: 409, detail: `pedido ${order._id}: pago ${paid}, devido ${order.amount}` });
+        raiseAlert('pagamento_valor_menor', { req, detail: `Pedido ${order._id}: pago R$ ${paid}, devido R$ ${order.amount}. Cotas NÃO entregues.` });
         res.status(409);
         throw new Error('Valor pago menor que o valor do pedido');
     }

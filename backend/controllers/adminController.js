@@ -257,7 +257,8 @@ const loadDrawTarget = async (req, res, rawNumber) => {
 // Dono de um número como o painel mostra (sorteio e busca de número)
 const ownerDto = (u) => (u ? { id: u._id, name: u.name, email: u.email, phone: u.phone, formattedLeadId: u.getFormattedLeadId() } : null);
 
-// Motivo pelo qual a rifa ainda não pode ser sorteada (null = pode)
+// Motivo pelo qual a rifa ainda não pode ser sorteada (null = pode).
+// A data/hora do sorteio é só informativa: o admin encerra as vendas e lança o vencedor.
 const drawBlocker = (raffle) => {
     if (raffle.status === 'completed') return 'Esta rifa já foi sorteada.';
     if (raffle.status === 'active' || raffle.isActive) {
@@ -266,11 +267,16 @@ const drawBlocker = (raffle) => {
     return null;
 };
 
-// O número vencedor precisa ter sido comprado ANTES do encerramento das vendas
+// O número vencedor precisa ter sido PAGO com as vendas abertas: pedido feito e
+// pago antes de o admin encerrar as vendas. Antes, valia a hora do PEDIDO: dava
+// para reservar antes do encerramento e pagar só depois de ver o resultado.
 const boughtBeforeClose = async (quota, raffle, session) => {
-    if (!quota.orderId || !raffle.salesClosedAt) return true; // cotas antigas, sem vínculo
-    const order = await Order.findById(quota.orderId).select('createdAt status').session(session || null);
-    return Boolean(order) && order.status === 'paid' && order.createdAt <= raffle.salesClosedAt;
+    if (!quota.orderId) return true; // cotas antigas, sem vínculo com pedido
+    const order = await Order.findById(quota.orderId).select('createdAt paidAt status').session(session || null);
+    if (!order || order.status !== 'paid') return false;
+    if (!raffle.salesClosedAt) return true;
+    const deadline = new Date(raffle.salesClosedAt).getTime();
+    return order.createdAt.getTime() <= deadline && Boolean(order.paidAt) && order.paidAt.getTime() <= deadline;
 };
 
 const previewDraw = asyncHandler(async (req, res) => {
@@ -303,7 +309,7 @@ const previewDraw = asyncHandler(async (req, res) => {
             owner: ownerDto(owner),
             canConfirm: !blocker && quota.status === 'sold' && validPurchase && Boolean(owner),
             reason: blocker || reasons[quota.status]
-                || (!validPurchase ? 'Este número foi comprado depois do encerramento das vendas e não pode ser o vencedor.' : null),
+                || (!validPurchase ? 'Este número foi pago depois do encerramento das vendas e não pode ser o vencedor.' : null),
         },
     });
 });
@@ -423,7 +429,7 @@ const confirmDraw = asyncHandler(async (req, res) => {
                 throw httpError(409, 'Só um número já pago pode ser o vencedor');
             }
             if (!(await boughtBeforeClose(quota, raffle, session))) {
-                throw httpError(409, 'Este número foi comprado depois do encerramento das vendas e não pode ser o vencedor');
+                throw httpError(409, 'Este número foi pago depois do encerramento das vendas e não pode ser o vencedor');
             }
 
             winner = await User.findById(quota.ownerId).select('name email phone').session(session);

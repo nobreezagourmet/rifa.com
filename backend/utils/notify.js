@@ -158,7 +158,49 @@ const sendEmailChangedNotice = async ({ to, name, newEmail }) => {
     });
 };
 
+// Senha trocada: aviso para o dono da conta (se não foi ele, age na hora)
+const sendPasswordChangedNotice = async ({ to, name, how }) => {
+    const when = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const line = `A senha da sua conta no ${siteName()} foi alterada em ${when} (${how}).`;
+    const warn = 'Se não foi você, use "Esqueci minha senha" agora mesmo e fale com a nossa equipe pelo "Fale conosco".';
+    await sendEmail({
+        to,
+        subject: `Sua senha foi alterada — ${siteName()}`,
+        text: `Olá, ${name}.\n\n${line}\n\n${warn}`,
+        html: codeEmailHtml(name, [line], null, warn),
+    });
+};
+
+const SEVERITY_LABEL = { critico: 'CRÍTICO', alto: 'ALTO', medio: 'MÉDIO', baixo: 'BAIXO' };
+
+// Alarme de segurança crítico: e-mail para o(s) administrador(es)
+const sendSecurityAlert = async ({ to, alert }) => {
+    const when = new Date(alert.lastAt || Date.now()).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const rows = [
+        ['Gravidade', SEVERITY_LABEL[alert.severity] || alert.severity],
+        ['Quando', when],
+        ['IP de origem', alert.ip || '—'],
+        ['Conta envolvida', alert.email || '—'],
+        ['Rota', `${alert.method || ''} ${alert.path || ''}`.trim() || '—'],
+        ['Detalhe', alert.detail || '—'],
+    ];
+    const text = `ALARME DE SEGURANÇA — ${alert.title}\n\n${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\nAbra o painel administrativo → Segurança para ver e marcar como visto.`;
+    await sendEmail({
+        to: to.join(', '),
+        subject: `🚨 Alarme de segurança: ${alert.title} — ${siteName()}`,
+        text,
+        html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#111827">
+  <p style="background:#b91c1c;color:#fff;font-weight:bold;padding:12px 16px;border-radius:10px;margin:0 0 16px">🚨 ALARME DE SEGURANÇA — ${escapeHtml(alert.title)}</p>
+  <table style="border-collapse:collapse;width:100%;font-size:14px">
+    ${rows.map(([k, v]) => `<tr><td style="padding:6px 8px;color:#6b7280;white-space:nowrap;vertical-align:top">${escapeHtml(k)}</td><td style="padding:6px 8px;word-break:break-all">${escapeHtml(v)}</td></tr>`).join('\n    ')}
+  </table>
+  <p style="color:#6b7280;font-size:13px;margin-top:16px">Abra o painel administrativo → <b>Segurança</b> para ver todos os detalhes e marcar como visto.</p>
+</div>`,
+    });
+};
+
 module.exports = {
     availableChannels, sendRecoveryCode, sendEmailChangeCode, sendEmailChangedNotice,
+    sendPasswordChangedNotice, sendSecurityAlert,
     emailConfigured, whatsappProvider,
 };

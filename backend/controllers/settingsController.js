@@ -23,7 +23,8 @@ const format = (doc, req) => ({
 });
 
 const fieldFor = async (req, res) => {
-    const field = KINDS[req.params.kind];
+    // Só as chaves do próprio objeto ("__proto__", "constructor"... não contam)
+    const field = Object.prototype.hasOwnProperty.call(KINDS, req.params.kind) ? KINDS[req.params.kind] : null;
     if (!field) {
         if (req.file) await deleteImage(req.file.filename);
         res.status(400);

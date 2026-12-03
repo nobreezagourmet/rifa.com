@@ -13,7 +13,8 @@
     "create-admin": "node createAdmin.js",
     "migrate-uploads": "node scripts/migrate-uploads.js",
     "dev:db": "node dev/local-db.js",
-    "dev:pay": "node dev/payment-simulator.js"
+    "dev:pay": "node dev/payment-simulator.js",
+    "test:security": "node dev/security-tests.js"
   },
   "license": "ISC",
   "dependencies": {

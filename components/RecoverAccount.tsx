@@ -3,7 +3,7 @@ import { AuthData, User } from '../types';
 import InputField from './InputField';
 import SpinnerIcon from './icons/SpinnerIcon';
 import Turnstile, { TurnstileHandle, TURNSTILE_SITE_KEY } from './Turnstile';
-import { apiRequest, getErrorMessage } from '../services/api';
+import { apiRequest, ApiError, getErrorMessage } from '../services/api';
 
 type Channel = 'email' | 'whatsapp';
 
@@ -32,6 +32,9 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  // Conta de administrador: além do código do e-mail, o código do autenticador
+  const [needsTotp, setNeedsTotp] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -76,12 +79,13 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
     if (code.replace(/\D/g, '').length !== 6) return setError('Digite o código de 6 dígitos que você recebeu.');
     if (newPassword.length < 8) return setError('A nova senha deve ter pelo menos 8 caracteres.');
     if (newPassword !== confirmPassword) return setError('A confirmação não confere com a nova senha.');
+    if (needsTotp && totpCode.length !== 6) return setError('Digite o código de 6 dígitos do aplicativo autenticador.');
 
     setLoading(true);
     try {
       const res = await apiRequest<{ success: boolean; message: string; data?: AuthData; needsLogin?: boolean }>('/auth/recovery/reset', {
         method: 'POST',
-        body: { email: email.trim(), code, newPassword },
+        body: { email: email.trim(), code, newPassword, ...(needsTotp ? { totpCode } : {}) },
       });
       // Conta de admin: não entra direto (falta o código do autenticador)
       if (res.needsLogin || !res.data) {
@@ -92,6 +96,8 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
       const { token, ...user } = res.data;
       onAuthSuccess(user, token);
     } catch (err) {
+      if (err instanceof ApiError && err.data?.needs2fa) setNeedsTotp(true);
+      setTotpCode('');
       setError(getErrorMessage(err, 'Não foi possível alterar a senha.'));
     } finally {
       setLoading(false);
@@ -182,6 +188,11 @@ const RecoverAccount: React.FC<RecoverAccountProps> = ({ initialEmail = '', onBa
             maxLength={72} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
           <InputField id="rec-confirm" label="Repita a nova senha" type="password" autoComplete="new-password"
             maxLength={72} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required />
+          {needsTotp && (
+            <InputField id="rec-totp" label="Código de 6 dígitos do aplicativo autenticador" type="text" inputMode="numeric"
+              autoComplete="one-time-code" maxLength={6} value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))} />
+          )}
 
           {errorBox}
 

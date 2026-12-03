@@ -196,7 +196,7 @@ const PaymentPage: React.FC<PaymentPageProps> = ({
     if (status === 'CLOSED') {
       const messages: Record<string, string> = {
         expired: 'O prazo para pagar este PIX acabou e os números voltaram a ficar à venda.',
-        cancelled: 'Este pedido foi cancelado (um novo pedido substitui o anterior). Se você já pagou, os números serão entregues automaticamente.',
+        cancelled: 'Este pedido foi cancelado (as vendas da rifa encerraram ou um novo pedido substituiu este). Se você pagou depois disso, o valor será devolvido.',
         refunded: 'O pagamento deste pedido foi devolvido.',
       };
       return (

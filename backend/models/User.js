@@ -184,6 +184,13 @@ const userSchema = mongoose.Schema({
         type: Number,
         default: -1,
         select: false
+    },
+    // Admins: IPs (em hash) dos últimos logins no painel. Login de um IP novo
+    // gera um aviso em "Segurança".
+    adminLoginIps: {
+        type: [String],
+        default: undefined,
+        select: false
     }
 }, {
     timestamps: true,

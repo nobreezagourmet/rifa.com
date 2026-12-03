@@ -17,6 +17,7 @@ const customerRoutes = require('./routes/customerRoutes');
 const supportRoutes = require('./routes/supportRoutes');
 const { getSiteSettings } = require('./controllers/settingsController');
 const { securityHeaders, adminCsp, limits } = require('./middleware/security');
+const { trap, watchOrigin, inspectRequest } = require('./middleware/intrusion');
 const { startReservationJanitor } = require('./services/reservationService');
 const { audit } = require('./utils/audit');
 
@@ -85,6 +86,8 @@ app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY || '') ? Number(proc
 app.set('query parser', 'simple');
 app.disable('x-powered-by');
 app.use(securityHeaders);
+// Iscas e varredura (.env, .git, WordPress, rotas de admin falsas): alarme no painel
+app.use(trap);
 
 // ---------- CORS ----------
 // Não existe lista fixa no código: endereços antigos esquecidos aqui viram
@@ -136,6 +139,8 @@ if (corsErrors.length) {
 }
 console.log(`🌐 Sites autorizados (CORS): ${[...allowedOrigins].join(', ') || 'nenhum'}`);
 
+// Site fora da lista chamando a API (ex.: clone do site para golpe): fica registrado
+app.use(watchOrigin((origin) => allowedOrigins.has(origin)));
 app.use(cors({
     // Requisições sem Origin (curl, webhooks, mesmo domínio) são permitidas.
     origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)),
@@ -167,6 +172,8 @@ app.use((req, res, next) => {
 // ---------- API ----------
 // Limite geral por IP (o webhook do gateway fica de fora)
 app.use('/api', (req, res, next) => (req.path.startsWith('/payment/webhook') ? next() : limits.api(req, res, next)));
+// Detector de invasão: injeção, XSS, path traversal, campos de privilégio... → bloqueia e dispara o alarme
+app.use('/api', inspectRequest);
 app.get('/api/health', (req, res) => {
     const dbOk = mongoose.connection.readyState === 1;
     res.status(dbOk ? 200 : 503).json({ success: dbOk, status: dbOk ? 'ok' : 'degraded', database: dbOk });
@@ -210,7 +217,13 @@ app.get('/admin', adminCsp, (req, res) => {
     res.sendFile(adminPanel);
 });
 app.get(['/', '/admin.html', '/admin-panel.html', '/admin-painel'], (req, res) => res.redirect(301, '/admin'));
-app.use(adminCsp, express.static(publicDir, { index: false, dotfiles: 'deny' }));
+// no-cache: o navegador sempre confere se o painel mudou (código de segurança
+// novo vale na hora, sem ficar rodando um admin.js antigo guardado)
+app.use(adminCsp, express.static(publicDir, {
+    index: false,
+    dotfiles: 'deny',
+    setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
+}));
 
 app.use((req, res) => {
     res.status(404).json({ success: false, message: 'Não encontrado' });
@@ -247,7 +260,9 @@ app.use((err, req, res, next) => {
         if (isProduction && !err.status) message = 'Erro interno do servidor';
     }
 
-    res.status(status).json({ success: false, message });
+    // Dados extras para a tela (ex.: { needs2fa: true } pede o código do autenticador)
+    const extra = status < 500 && err.extra && typeof err.extra === 'object' ? err.extra : {};
+    res.status(status).json({ ...extra, success: false, message });
 });
 
 // ---------- Inicialização ----------

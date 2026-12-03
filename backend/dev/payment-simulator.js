@@ -17,6 +17,20 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 const PORT = 5056;
+
+// O simulador assina o webhook com o segredo do .env: se o backend estiver usando
+// o gateway DE VERDADE (e o banco de verdade), "Simular pagamento" entregaria as
+// cotas de pedidos REAIS sem ninguém pagar. Então ele só liga no modo de teste,
+// e só simula as cobranças de teste que ele mesmo criou (tx_local_...).
+const SIM_API_URLS = [`http://127.0.0.1:${PORT}/api`, `http://localhost:${PORT}/api`];
+const backendApiUrl = String(process.env.ALPHAHUB_API_URL || '').trim().replace(/\/+$/, '');
+if (!SIM_API_URLS.includes(backendApiUrl)) {
+    console.error('Simulador DESLIGADO: o backend está usando o gateway PIX de verdade (ALPHAHUB_API_URL não aponta para o simulador).');
+    console.error('Simular pagamentos assim entregaria cotas de pedidos reais sem pagamento.');
+    console.error(`Para testar com PIX de mentira, coloque no backend/.env: ALPHAHUB_API_URL=${SIM_API_URLS[0]} e reinicie o backend.`);
+    process.exit(1);
+}
+const isTestCharge = (tx) => typeof tx === 'string' && /^tx_local_[a-f0-9]{20}$/.test(tx);
 const BACKEND_URL = `http://127.0.0.1:${process.env.PORT || 5000}`;
 const SECRET = process.env.ALPHAHUB_WEBHOOK_SECRET;
 
@@ -39,7 +53,9 @@ const sendWebhook = async (payload) => {
     return `${res.status} — ${data.message || ''}`;
 };
 
+// Só os pedidos pagos com PIX de teste deste simulador (nunca pedidos reais)
 const listOrders = (db) => db.collection('orders').aggregate([
+    { $match: { transactionId: { $regex: '^tx_local_' } } },
     { $sort: { createdAt: -1 } },
     { $limit: 30 },
     { $lookup: { from: 'raffles', localField: 'raffleId', foreignField: '_id', as: 'raffle' } },
@@ -150,6 +166,9 @@ ${orders.map((o) => {
             if (req.method === 'POST' && url.pathname === '/simular') {
                 const form = new URLSearchParams(await readBody(req));
                 const tx = form.get('tx');
+                if (!isTestCharge(tx)) {
+                    return sendJson(res, 400, { message: 'só cobranças de teste deste simulador (tx_local_...) podem ser simuladas' });
+                }
                 const status = ['expired', 'refunded', 'med'].includes(form.get('status')) ? form.get('status') : 'approved';
                 const order = await db.collection('orders').findOne({ transactionId: tx });
                 if (charges.has(tx)) charges.get(tx).status = status.toUpperCase();

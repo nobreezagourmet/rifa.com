@@ -19,6 +19,7 @@ const {
 } = require('../controllers/settingsController');
 const twoFactor = require('../controllers/twoFactorController');
 const support = require('../controllers/supportController');
+const security = require('../controllers/securityController');
 const { getNotifications } = require('../controllers/notificationController');
 const { limits } = require('../middleware/security');
 
@@ -34,6 +35,10 @@ router.post('/2fa/disable', limits.twoFactor, twoFactor.disable);
 router.get('/stats', getStats);
 router.get('/notifications', getNotifications);
 router.get('/refunds', getRefunds);
+
+// Alarmes de segurança (tentativas de invasão detectadas)
+router.get('/security/alerts', security.listAlerts);
+router.post('/security/alerts/ack', security.ackAlerts);
 
 router.post('/create-raffle', upload.single('image'), createRaffle);
 router.get('/raffle/:id/buyers', getRaffleBuyers);

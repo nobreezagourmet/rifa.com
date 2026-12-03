@@ -2,8 +2,11 @@ import React, { FormEvent, useEffect, useState } from 'react';
 import { AuthData, User, UserProfile } from '../types';
 import InputField from './InputField';
 import SpinnerIcon from './icons/SpinnerIcon';
-import { apiRequest, getErrorMessage } from '../services/api';
+import { apiRequest, ApiError, getErrorMessage } from '../services/api';
 import { formatCpf, formatPhoneNumber, isValidCpf } from '../utils/formatters';
+
+// Conta de administrador: o servidor pede também o código do aplicativo autenticador
+const asksFor2fa = (err: unknown): boolean => err instanceof ApiError && Boolean(err.data?.needs2fa);
 
 interface AccountPageProps {
   authToken: string;
@@ -41,6 +44,8 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
   const [editCpf, setEditCpf] = useState(false);
   const [cpf, setCpf] = useState('');
   const [profilePassword, setProfilePassword] = useState('');
+  const [profileNeeds2fa, setProfileNeeds2fa] = useState(false);
+  const [profileTotp, setProfileTotp] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<Feedback>(null);
 
@@ -53,6 +58,8 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordNeeds2fa, setPasswordNeeds2fa] = useState(false);
+  const [passwordTotp, setPasswordTotp] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
   const [passwordFeedback, setPasswordFeedback] = useState<Feedback>(null);
 
@@ -64,6 +71,8 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
     setCpf('');
     setEditCpf(!data.hasCpf);
     setProfilePassword('');
+    setProfileTotp('');
+    setProfileNeeds2fa(false);
   };
 
   useEffect(() => {
@@ -116,6 +125,7 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
           email,
           ...(cpfChanged ? { cpf } : {}),
           ...(needsPassword ? { currentPassword: profilePassword } : {}),
+          ...(profileNeeds2fa && profileTotp ? { totpCode: profileTotp } : {}),
         },
       });
       fillForm(res.data);
@@ -129,6 +139,8 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
         setProfileFeedback({ type: 'ok', text: res.message === 'Nada foi alterado' ? 'Nenhuma alteração para salvar.' : 'Dados atualizados com sucesso.' });
       }
     } catch (err) {
+      if (asksFor2fa(err)) setProfileNeeds2fa(true);
+      setProfileTotp('');
       setProfileFeedback({ type: 'error', text: getErrorMessage(err, 'Não foi possível salvar seus dados.') });
     } finally {
       setSavingProfile(false);
@@ -188,15 +200,19 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
       const res = await apiRequest<{ success: boolean; message: string; data: AuthData }>('/auth/me/password', {
         method: 'PUT',
         token: authToken,
-        body: { currentPassword, newPassword },
+        body: { currentPassword, newPassword, ...(passwordNeeds2fa && passwordTotp ? { totpCode: passwordTotp } : {}) },
       });
       const { token, ...user } = res.data;
       onSessionRenewed(user, token);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      setPasswordTotp('');
+      setPasswordNeeds2fa(false);
       setPasswordFeedback({ type: 'ok', text: res.message });
     } catch (err) {
+      if (asksFor2fa(err)) setPasswordNeeds2fa(true);
+      setPasswordTotp('');
       setPasswordFeedback({ type: 'error', text: getErrorMessage(err, 'Não foi possível alterar a senha.') });
     } finally {
       setSavingPassword(false);
@@ -259,6 +275,11 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
             <p className="text-sm text-amber-800">Para alterar {emailChanged && cpfChanged ? 'e-mail e CPF' : emailChanged ? 'o e-mail' : 'o CPF'}, confirme com sua senha atual.</p>
             <InputField id="acc-confirm" label="Senha atual" type="password" autoComplete="current-password" maxLength={128}
               value={profilePassword} onChange={(e) => setProfilePassword(e.target.value)} />
+            {profileNeeds2fa && (
+              <InputField id="acc-totp" label="Código de 6 dígitos do aplicativo autenticador" type="text" inputMode="numeric"
+                autoComplete="one-time-code" maxLength={6}
+                value={profileTotp} onChange={(e) => setProfileTotp(e.target.value.replace(/\D/g, ''))} />
+            )}
           </div>
         )}
 
@@ -298,6 +319,11 @@ const AccountPage: React.FC<AccountPageProps> = ({ authToken, onBack, onProfileU
           value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
         <InputField id="pw-confirm" label="Repita a nova senha" type="password" autoComplete="new-password" maxLength={72}
           value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required />
+        {passwordNeeds2fa && (
+          <InputField id="pw-totp" label="Código de 6 dígitos do aplicativo autenticador" type="text" inputMode="numeric"
+            autoComplete="one-time-code" maxLength={6}
+            value={passwordTotp} onChange={(e) => setPasswordTotp(e.target.value.replace(/\D/g, ''))} />
+        )}
 
         <p className="text-xs text-gray-500">Ao trocar a senha, os outros aparelhos conectados à sua conta são desconectados.</p>
 

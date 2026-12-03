@@ -52,4 +52,14 @@ const checkPassword = (password, { min = 8, max = BCRYPT_MAX_BYTES, email = '', 
     return null;
 };
 
-module.exports = { checkPassword, BCRYPT_MAX_BYTES };
+// Conta de admin = acesso aos dados de todos os clientes: senha longa e variada.
+// Vale em todo lugar onde a senha do admin muda (terminal, painel, site, recuperação).
+const ADMIN_MIN = 12;
+const checkAdminPassword = (password, { email = '', name = '' } = {}) => {
+    if (typeof password !== 'string' || password.length < ADMIN_MIN || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password)) {
+        return `A senha do administrador deve ter pelo menos ${ADMIN_MIN} caracteres, com letra maiúscula, minúscula e número`;
+    }
+    return checkPassword(password, { min: ADMIN_MIN, email, name });
+};
+
+module.exports = { checkPassword, checkAdminPassword, BCRYPT_MAX_BYTES };
