@@ -35,7 +35,7 @@ services:
       - key: ADMIN_JWT_EXPIRES_IN
         value: 12h
       - key: RESERVATION_MINUTES
-        value: "15"
+        value: "30"  # mesmo prazo do PIX da AlphaHub (30 min)
       - key: MAX_ORDER_PERCENT
         value: "20"
       - key: MAX_QUOTAS_PER_ORDER

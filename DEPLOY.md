@@ -3,6 +3,78 @@
 Ordem: **banco → backend → site → admin → teste**. Cada etapa depende da anterior.
 Nunca cole senhas ou chaves no código nem no chat: só nos painéis dos serviços.
 
+## 0. Resumo — tudo que vai em cada painel
+
+### 0.1. Antes de ir ao ar (pendências de segurança)
+
+- [ ] **Trocar a senha do usuário do banco** no Atlas (*Database Access → Edit → Edit Password*):
+      a atual apareceu num print. Atualize o `MONGO_URI` no Render **e** no `backend/.env` local.
+- [ ] **Usuário do banco só com o necessário**: papel *Read and write to any database* (ou só o banco
+      `rifas`), não *Atlas Admin*.
+- [ ] **Regenerar a chave secreta da AlphaHub** (`sk_live_...`): ela foi colada num chat. Use a nova só
+      no Render e no `.env` local.
+- [ ] **Plano do Render**: `starter` (pago) para vender. O `free` dorme após 15 min e o aviso de PIX pago atrasa.
+- [ ] **Primeiro acesso ao painel**: ative a verificação em duas etapas (obrigatória em produção).
+
+### 0.2. Render (backend) — *Environment*
+
+**Obrigatórias — sem elas o servidor não sobe em produção:**
+
+| Variável | Valor | Onde pegar |
+|---|---|---|
+| `NODE_ENV` | `production` | já vem no `render.yaml` |
+| `MONGO_URI` | `mongodb+srv://USUARIO:SENHA@...mongodb.net/rifas?retryWrites=true&w=majority` | Atlas → *Connect → Drivers* (passo 1) |
+| `JWT_SECRET` | gerado pelo Render (mín. 32 caracteres) | automático (`generateValue`) |
+| `PUBLIC_URL` | `https://<seu-backend>.onrender.com` | endereço que o Render deu ao serviço |
+| `CORS_ORIGINS` | `https://<seu-site>` (sem `/` no fim; vários separados por vírgula) | endereço do site (passo 3) |
+| `TURNSTILE_SECRET_KEY` | Secret Key do Turnstile | Cloudflare → Turnstile (passo 3.5) |
+| `ALPHAHUB_WEBHOOK_SECRET` | `whsec_...` | AlphaHub → webhook (passo 4) — obrigatória quando há `ALPHAHUB_SECRET_KEY` |
+
+**Para vender e para os e-mails:**
+
+| Variável | Valor | Observação |
+|---|---|---|
+| `ALPHAHUB_SECRET_KEY` | `sk_live_...` (a **nova**, regenerada) | AlphaHub → Integrações → API Keys |
+| `SITE_NAME` | `Cota Aki` | nome nas mensagens |
+| `SMTP_HOST` | `smtp.gmail.com` | |
+| `SMTP_PORT` | `465` | já vem no `render.yaml` |
+| `SMTP_USER` | e-mail remetente (Gmail) | os valores SMTP já funcionam no seu `backend/.env` local: copie de lá |
+| `SMTP_PASS` | **senha de app** do Gmail (16 letras) | não é a senha normal da conta |
+| `SMTP_FROM` | `Cota Aki <seu@gmail.com>` | vazio = usa `SMTP_USER` |
+| `SECURITY_ALERT_EMAIL` | e-mail que recebe os alarmes críticos | vazio = e-mail dos admins |
+
+**Já preenchidas pelo `render.yaml` (não precisa mexer):**
+`NODE_VERSION=22`, `TOTP_ENCRYPTION_KEY` (gerada), `TRUST_PROXY=1`, `JWT_EXPIRES_IN=2d`,
+`ADMIN_JWT_EXPIRES_IN=12h`, `RESERVATION_MINUTES=30`, `MAX_ORDER_PERCENT=20`,
+`MAX_QUOTAS_PER_ORDER=5000`, `MAX_UNPAID_ORDERS_PER_HOUR=5`, `PASSWORD_CHANGES_PER_DAY=3`,
+`ADMIN_PASSWORD_CHANGES_PER_DAY=2`.
+
+**Deixe vazias / não crie:**
+- `ALPHAHUB_API_URL` — só para o simulador local; em produção o padrão já é a API real.
+- `WHATSAPP_PROVIDER`, `ZAPI_*`, `EVOLUTION_*` — recuperação de conta é só por e-mail por enquanto.
+- `REQUIRE_ADMIN_2FA` — o padrão em produção já é ligado. **Não** coloque `false`.
+- `ALLOW_NO_CAPTCHA` — desligaria o CAPTCHA do cadastro. Não use.
+- Opcionais: `ALPHAHUB_WEBHOOK_IPS` (IPs do webhook, se a AlphaHub publicar), `TOTP_ISSUER` (padrão `Cota Aki`).
+
+### 0.3. Netlify ou Vercel (site) — *Environment variables*
+
+| Variável | Valor |
+|---|---|
+| `VITE_API_URL` | `https://<seu-backend>.onrender.com/api` |
+| `VITE_TURNSTILE_SITE_KEY` | Site Key (pública) do Turnstile |
+
+Antes de publicar o site, rode no computador `node scripts/set-backend-url.mjs https://<seu-backend>.onrender.com`
+e envie ao GitHub: libera o endereço do backend na proteção (CSP) do site. Sem isso o build falha.
+
+### 0.4. Colocar a versão nova no ar
+
+O código novo está no branch `auditoria-seguranca-troca`. O Render publica o `main`.
+1. **Primeiro** cadastre as variáveis acima no Render (as obrigatórias novas, como
+   `ALPHAHUB_WEBHOOK_SECRET`, derrubariam o servidor se faltassem).
+2. Depois, no GitHub, abra o pull request do branch para o `main` e faça o merge:
+   o Render publica sozinho (`autoDeploy`).
+3. Confira `https://<seu-backend>.onrender.com/api/health` → `"status":"ok"` e siga o teste final (passo 5).
+
 ## 1. Banco (MongoDB Atlas) — cloud.mongodb.com
 
 1. Crie um cluster (o M0 gratuito serve para começar).
